@@ -278,7 +278,8 @@ function applyEditorMetrics() {
  * 再写回对象节点。
  *
  * 末尾的回车在浏览器里不占行盒（块末尾的换行会被吃掉），后端却把它算作一行：
- * 补一个零宽哨兵把那个空行撑出来，既让光标有地方落，也让两边的高度一致。
+ * 补一个不可编辑的零宽撑行元素把那个空行撑出来，既让光标有地方落，也让两边
+ * 的高度一致。
  */
 function syncEditorHeight() {
   if (!editing) return;
@@ -324,6 +325,7 @@ function ensureEolLine() {
     );
     if (sentinel) {
       // 哨兵只能有一个，而且必须在末尾；编辑过程中可能被插到中间去。
+      last.style.height = editor.style.lineHeight || '1lh';
       sentinels.forEach((node) => {
         if (node !== last) node.remove();
       });
@@ -331,8 +333,12 @@ function ensureEolLine() {
     }
     sentinels.forEach((node) => node.remove());
     const span = document.createElement('span');
+    span.className = 'text-eol';
     span.dataset.eol = '1';
-    span.textContent = ZWSP;
+    // 空元素不接收输入：光标停在它前面时，打字会插到它前面，而不是插进
+    // 哨兵里被随后的 cleanup 一起删掉。
+    span.contentEditable = 'false';
+    span.style.height = editor.style.lineHeight || '1lh';
     editor.appendChild(span);
     return;
   }

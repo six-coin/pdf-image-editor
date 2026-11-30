@@ -1359,6 +1359,17 @@ select option {
   -webkit-user-select: text;
 }
 
+/* 末尾空行的撑高元素：空、不可编辑、零宽。高度由 JS 按当前行高写进
+   style；vertical-align:top 避免它把行盒再往下撑出一截。 */
+.text-eol {
+  display: inline-block;
+  width: 0;
+  vertical-align: top;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .obj.text-box.editing {
   outline: 1px dashed var(--obj-outline-soft);
 }
