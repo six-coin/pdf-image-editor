@@ -1,12 +1,12 @@
 """日志配置与致命错误出口。
 
 日志写本地目录的 ``logs/``，每次启动新建一个带时间戳的文件——出问题时能一眼
-定位是哪次运行。``diagnose=False``：默认会把局部变量全打进日志，密钥会跟着
-泄露。
+定位是哪次运行。实现只用标准库 ``logging``：文件出口按大小轮转，队列负责线程
+安全；第三方库（``http.server``、PyMuPDF 等）本来就用标准库 ``logging``，接到
+同一个根记录器上即可，``pythonw`` 下也不会丢。
 
 「自动清空一个月以前的日志」由 :func:`purge` 完成：启动时扫一遍目录，删掉超过
-保留期的文件。不用 loguru 的 ``retention``，它只在轮转那一刻生效——日志目录
-一直没涨到 5 MB 就永远不会清理，与这句承诺对不上。
+保留期的文件。轮转只在文件涨到 5 MB 时发生，清理不能等它。
 
 ``.pyw`` 进程没有控制台，所以致命错误必须弹原生窗口。弹窗统一三段：出了什么事、
 发生时间、日志在哪。
@@ -14,17 +14,18 @@
 
 from __future__ import annotations
 
+import atexit
 import ctypes
 import logging
+import logging.handlers
 import os
+import queue
 import sys
 import threading
 from datetime import datetime
 from pathlib import Path
 from types import TracebackType
 from typing import NoReturn
-
-from loguru import logger
 
 from app import i18n, paths
 
@@ -36,31 +37,37 @@ DEFAULT_RETENTION_DAYS = 30
 MIN_RETENTION_DAYS = 1
 MAX_RETENTION_DAYS = 365
 
-_LOG_FORMAT = "[{level}] [{time:YYYY-MM-DD HH:mm:ss}] {message}"
-_ROTATION = "5 MB"
+_LOG_FORMAT = "[%(levelname)s] [%(asctime)s] %(message)s"
+_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+_ROTATION_BYTES = 5 * 1024 * 1024
 _SECONDS_PER_DAY = 86400
 _MB_ICONERROR = 0x00000010
 
+logger = logging.getLogger(__name__)
+
 _log_file: Path | None = None
+_listener: logging.handlers.QueueListener | None = None
 
 
-class _InterceptHandler(logging.Handler):
-    """把标准库 logging 接进 loguru。
+class _RotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """按大小轮转，旧文件改名成 ``<名字>.<时间戳>.log``。
 
-    http.server、pymupdf 这些第三方库用的是标准库 logging，不接一下它们的
-    输出就只会在 stderr 里，而 pythonw 下 stderr 是 None。
+    标准库默认的 ``.1`` / ``.2`` 后缀会把「哪次运行」这个信息抹掉；带时间戳的
+    名字和本项目的命名规则一致，也能被 :func:`purge` 的 ``*.log`` 扫到。
     """
 
-    def emit(self, record: logging.LogRecord) -> None:
+    def doRollover(self) -> None:
+        if self.stream is not None:
+            self.stream.close()
+            self.stream = None
+        source = Path(self.baseFilename)
+        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")
         try:
-            level: str | int = logger.level(record.levelname).name
-        except ValueError:
-            level = record.levelno
-        frame, depth = logging.currentframe(), 2
-        while frame is not None and frame.f_code.co_filename == logging.__file__:
-            frame = frame.f_back
-            depth += 1
-        logger.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
+            os.replace(source, source.with_name(f"{source.stem}.{stamp}.log"))
+        except OSError:
+            pass  # 改名失败就继续写原文件，下次再试
+        if not self.delay:
+            self.stream = self._open()
 
 
 def setup(
@@ -85,7 +92,6 @@ def setup(
     _install(level, cleanup, retention_days)
     sys.excepthook = _excepthook
     threading.excepthook = _thread_excepthook
-    logging.basicConfig(handlers=[_InterceptHandler()], level=0, force=True)
     return _log_file
 
 
@@ -109,6 +115,17 @@ def log_file() -> Path | None:
     return _log_file
 
 
+def flush() -> None:
+    """把队列里还没落盘的记录写完。
+
+    弹窗、退出之前必须调一次，否则最后几条日志还压在队列里。
+    """
+    if _listener is None:
+        return
+    _listener.stop()
+    _listener.start()
+
+
 def purge(retention_days: int = DEFAULT_RETENTION_DAYS) -> int:
     """删掉超过保留期的日志文件，返回删掉的个数。
 
@@ -125,28 +142,68 @@ def purge(retention_days: int = DEFAULT_RETENTION_DAYS) -> int:
             path.unlink()
             removed += 1
         except OSError as error:
-            logger.debug("清理旧日志失败：{}（{}）", path.name, error)
+            logger.debug("清理旧日志失败：%s（%s）", path.name, error)
     return removed
 
 
 def _install(level: str, cleanup: bool, retention_days: int) -> None:
-    """装好文件与 stderr 两个出口。级别先归一化，清理顺手做掉。"""
+    """装好文件与 stderr 两个出口。级别先归一化，清理顺手做掉。
+
+    记录先进队列、再由监听线程写盘：多个线程同时写同一个文件时不会互相打断，
+    写盘慢也不会卡住界面线程。出口挂在根记录器上，第三方库的日志一并收进来。
+    """
     normalized = _level(level)
-    logger.remove()
-    logger.add(
-        str(_log_file),
-        level=normalized,
-        encoding="utf-8",
-        enqueue=True,
-        backtrace=True,
-        diagnose=False,  # 不把局部变量写进日志，避免泄露密钥
-        rotation=_ROTATION,
-        format=_LOG_FORMAT,
-    )
+    _reset()
+
+    handlers: list[logging.Handler] = [
+        _RotatingFileHandler(
+            str(_log_file),
+            maxBytes=_ROTATION_BYTES,
+            backupCount=0,  # 轮转出来的文件留给 purge 按时间清
+            encoding="utf-8",
+        )
+    ]
     if sys.stderr is not None:  # pythonw 下没有 stderr，控制台里跑时才加
-        logger.add(sys.stderr, level=normalized, format=_LOG_FORMAT, colorize=True)
+        handlers.append(logging.StreamHandler(sys.stderr))
+
+    formatter = logging.Formatter(_LOG_FORMAT, _DATE_FORMAT)
+    for handler in handlers:
+        handler.setFormatter(formatter)
+        handler.setLevel(normalized)
+
+    record_queue: queue.Queue[logging.LogRecord] = queue.Queue(-1)
+    global _listener
+    _listener = logging.handlers.QueueListener(
+        record_queue, *handlers, respect_handler_level=True
+    )
+    _listener.start()
+
+    root = logging.getLogger()
+    root.setLevel(normalized)
+    root.addHandler(logging.handlers.QueueHandler(record_queue))
+
     if cleanup:
         purge(retention_days)
+
+
+def _reset() -> None:
+    """摘掉上一次装的出口，避免 configure 之后同一条日志写两遍。"""
+    global _listener
+    if _listener is not None:
+        _listener.stop()
+        for handler in _listener.handlers:
+            handler.close()
+        _listener = None
+    root = logging.getLogger()
+    for handler in list(root.handlers):
+        root.removeHandler(handler)
+        handler.close()
+
+
+def _shutdown() -> None:
+    """进程退出前把队列刷干净、关掉文件。"""
+    _reset()
+    logging.shutdown()
 
 
 def _level(value: object) -> str:
@@ -167,7 +224,7 @@ def fatal(message: str) -> NoReturn:
     """记日志 → 弹窗 → 立刻退出。用于启动期无法降级的错误。"""
     try:
         logger.critical(message)
-        logger.complete()
+        flush()
     except Exception:
         # 日志系统本身坏了也要能把话说给用户听，这里只能吞。
         pass
@@ -197,13 +254,18 @@ def _excepthook(
 ) -> None:
     if issubclass(exc_type, KeyboardInterrupt):
         return
-    logger.opt(exception=(exc_type, exc, tb)).critical("未捕获异常")
+    logger.critical("未捕获异常", exc_info=(exc_type, exc, tb))
     fatal(i18n.t("fatal.unexpected", error=f"{exc_type.__name__}: {exc}"))
 
 
 def _thread_excepthook(args: threading.ExceptHookArgs) -> None:
     if args.exc_type is SystemExit:
         return
-    logger.opt(exception=(args.exc_type, args.exc_value, args.exc_traceback)).error(
-        "线程 {} 中未捕获的异常", args.thread.name if args.thread else "?"
+    logger.error(
+        "线程 %s 中未捕获的异常",
+        args.thread.name if args.thread else "?",
+        exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
     )
+
+
+atexit.register(_shutdown)

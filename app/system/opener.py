@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
-from loguru import logger
+logger = logging.getLogger(__name__)
+
 
 
 def open_external(path: Path) -> bool:
@@ -18,5 +20,5 @@ def open_external(path: Path) -> bool:
         os.startfile(str(path), cwd=str(path.parent))
         return True
     except OSError:
-        logger.exception("无法打开外部程序 {}", path)
+        logger.exception("无法打开外部程序 %s", path)
         return False

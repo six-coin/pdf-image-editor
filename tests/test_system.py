@@ -6,7 +6,7 @@ import pymupdf
 import pytest
 
 from app.system import preprocess
-from app.system.clipboard import _dib_to_png
+from app.system.clipboard import _dib_to_png, _file_to_png
 
 
 def _dib(rows_bgr: list[bytes], width: int) -> bytes:
@@ -43,6 +43,26 @@ def test_dib_rejects_unsupported_depth():
 
 def test_dib_rejects_truncated_data():
     assert _dib_to_png(b"\x00" * 10) is None
+
+
+def test_image_file_is_converted_to_png(tmp_path):
+    """剪贴板里是文件时，插进去的必须是 PNG 原图，不是缩略图。"""
+    source = tmp_path / "photo.jpg"
+    pix = pymupdf.Pixmap(pymupdf.csRGB, 4, 3, bytes((10, 20, 30)) * 12, False)
+    pix.save(str(source))
+
+    png = _file_to_png(source)
+
+    assert png is not None
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    out = pymupdf.Pixmap(png)
+    assert (out.width, out.height) == (4, 3)
+
+
+def test_image_file_conversion_returns_none_for_garbage(tmp_path):
+    source = tmp_path / "broken.png"
+    source.write_bytes(b"not an image")
+    assert _file_to_png(source) is None
 
 
 def test_preprocess_whitens_bright_pixels(tmp_path):
@@ -108,3 +128,15 @@ def test_preprocess_leaves_no_temp_file(tmp_path):
     preprocess.process(src, dst)
     assert dst.is_file()
     assert not list(tmp_path.glob("*.tmp-*"))
+
+
+def test_shell_menu_commands_point_at_the_entry():
+    from app import paths
+    from app.system import shell_menu
+
+    plain = shell_menu._command("open")
+    preprocess = shell_menu._command("preprocess")
+
+    assert str(paths.MAIN_ENTRY) in plain
+    assert '"%1"' in plain and "--preprocess" not in plain
+    assert "--preprocess" in preprocess

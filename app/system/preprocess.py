@@ -8,14 +8,16 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
 
 import pymupdf
-from loguru import logger
 
 from app.errors import PdfError
+
+logger = logging.getLogger(__name__)
 
 Progress = Callable[[int, int], None]
 
@@ -91,13 +93,13 @@ def process(
                         ).tobytes("png")
                         replaced[xref] = stream
                     except Exception:
-                        logger.warning("跳过 xref={} 的图片", xref)
+                        logger.warning("跳过 xref=%s 的图片", xref)
                         continue
                 try:
                     page.replace_image(xref, stream=stream)
                     handled += 1
                 except Exception:
-                    logger.warning("替换 xref={} 失败", xref)
+                    logger.warning("替换 xref=%s 失败", xref)
 
         doc.save(temp_path, garbage=4, deflate=True)
     except PdfError:

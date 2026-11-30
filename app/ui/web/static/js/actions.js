@@ -489,6 +489,29 @@ export async function preprocessPdf() {
   if (open === 'open') await openFile(result.path);
 }
 
+/**
+ * 右键菜单「预处理」进来的：源文件已经打开，跳过第一个选择框，
+ * 目标文件照旧让用户选，处理完直接把结果打开。
+ */
+export async function preprocessStartup() {
+  const started = await call('preprocess_pdf', 'current');
+  if (!started) return;
+  if (!started.ok) {
+    if (started.reason !== 'cancel') toast(started.message || T('error.unexpected'), false);
+    return;
+  }
+
+  const done = await waitTask(started.task);
+  if (!done || done.state !== 'ready') {
+    if (done && done.message) toast(done.message, false);
+    return;
+  }
+
+  const result = done.result || {};
+  toast(T('status.preprocess_done', { count: result.count ?? 0, path: result.path ?? '' }));
+  if (result.path) await openFile(result.path);
+}
+
 /* ---------- 界面 ---------- */
 
 export async function toggleInspector() {

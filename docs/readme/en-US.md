@@ -244,7 +244,7 @@ Select and press `Delete`. The image disappears from the canvas, but the place i
 
 ### Pasting
 
-`Ctrl+V` pastes the clipboard image onto the current page, centred and 40% of the page width. PNG / JPEG copied from a browser is passed through as-is; DIB data from a screenshot tool is parsed by hand.
+`Ctrl+V` pastes the clipboard image onto the current page, centred and 40% of the page width. If the clipboard holds an image **file** (copy a picture in Explorer), the file itself is read and converted to PNG — not the thumbnail; PNG / JPEG copied from a browser is passed through as-is; DIB data from a screenshot tool is parsed by hand.
 
 ### External editing
 
@@ -498,7 +498,7 @@ Switching tools clears the selection; `Ctrl+A` and `Esc` only work in the Select
 
 **There is no Save and no Cancel**: every change is written to `app.json` in the data folder immediately, and closing the dialog undoes nothing. The red "Reset all" at the bottom-left restores settings, shortcuts, guides and snap lines together.
 
-Settings are grouped into blocks — General, Image processing, Text boxes, Highlighter, Logs, Backups, Shortcuts, About — separated by a thin grey rule.
+Settings are grouped into blocks — General, Image processing, Text boxes, Highlighter, Logs, Backups, Context menu, Shortcuts, About — separated by a thin grey rule.
 
 | Item | Range | Notes |
 |---|---|---|
@@ -523,6 +523,8 @@ Settings are grouped into blocks — General, Image processing, Text boxes, High
 | Clean up logs automatically | On / Off | Deletes log files older than the retention period at startup; turn it off to keep them all |
 | Keep logs for (days) | 1–365 | 30 by default; has no effect while the switch above is off |
 | Keep backups for (days) | 1–3650 | 30 by default; at startup, backups in `backup\` older than this are deleted |
+| Context menu: Open | On / Off | Shows "Open with PDF Image Editor" when right-clicking a PDF in Explorer; opens a new instance |
+| Context menu: Preprocess | On / Off | Shows "Preprocess with PDF Image Editor": opens a new instance, starts preprocessing, and opens the result when done |
 | Shortcuts | Two scopes | Click a field then press the combination; "Reset shortcuts" restores keys only |
 
 Shortcuts are normalised through `event.code`, so `Ctrl+Shift+S` and `Ctrl+S` never get confused by Shift changing the character, and the same bindings work on any keyboard layout.

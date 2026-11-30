@@ -317,6 +317,9 @@ function keySection(scope, keys, onBind) {
 export async function openSettings() {
   if (!state.data) return;
 
+  // 右键菜单的注册状态以注册表为准，开面板时问一次后端。
+  let menuStatus = (await call('shell_menu_status')) || {};
+
   const body = document.createElement('div');
   body.className = 'settings';
 
@@ -547,6 +550,49 @@ export async function openSettings() {
     }
 
     wrap.append(row, hintRow);
+    return wrap;
+  }
+
+  /**
+   * 右键菜单的一项：左边标题，右边开关，下面一行说明。
+   * 注册表写失败时把开关拨回去，别让界面显示一个并不存在的状态。
+   */
+  function menuRow(kind, labelKey, hintKey) {
+    const wrap = document.createElement('div');
+    wrap.className = 'field';
+
+    const row = document.createElement('div');
+    row.className = 'field-row';
+    const label = document.createElement('span');
+    label.className = 'field-label';
+    label.textContent = T(labelKey);
+
+    const control = toggle(Boolean(menuStatus[kind]), async (value) => {
+      const result = await call(
+        value ? 'register_shell_menu' : 'unregister_shell_menu',
+        kind
+      );
+      if (!result || result.ok === false) {
+        const input = control.querySelector('input');
+        if (input) input.checked = !value;
+        if (result && result.message) toast(result.message, false);
+        return;
+      }
+      menuStatus = { ...menuStatus, ...result };
+      toast(
+        T(
+          value
+            ? 'settings.context_menu_registered'
+            : 'settings.context_menu_unregistered'
+        )
+      );
+    });
+
+    row.append(label, control);
+    const hint = document.createElement('p');
+    hint.className = 'about-hint';
+    hint.textContent = T(hintKey);
+    wrap.append(row, hint);
     return wrap;
   }
 
@@ -809,6 +855,24 @@ export async function openSettings() {
         numberBox(data.backup_retention_days ?? 30, 1, 3650, 1, (value) =>
           writeSettings({ backup_retention_days: value })
         )
+      )
+    );
+
+    block('settings.context_menu');
+
+    const menuHint = document.createElement('p');
+    menuHint.className = 'about-hint';
+    menuHint.textContent = T('settings.context_menu_hint');
+    body.appendChild(menuHint);
+
+    body.appendChild(
+      menuRow('open', 'settings.context_menu_open', 'settings.context_menu_open_hint')
+    );
+    body.appendChild(
+      menuRow(
+        'preprocess',
+        'settings.context_menu_preprocess',
+        'settings.context_menu_preprocess_hint'
       )
     );
 

@@ -1314,3 +1314,16 @@ def test_straighten_table_applies_and_undoes(editor, wait, tmp_path):
     undone = instance.undo()
     restored = next(item for item in undone["objects"] if item["id"] == obj["id"])
     assert restored["image"] == before
+
+
+def test_startup_action_is_returned_once(temp_config):
+    """右键菜单带来的打开请求只交给页面一次，刷新时不再重复打开。"""
+    from app.ui.web.api import EditorApi
+
+    instance = EditorApi(startup_path="C:/tmp/a.pdf", startup_preprocess=True)
+    try:
+        action = instance.take_startup_action()
+        assert action == {"path": "C:/tmp/a.pdf", "preprocess": True}
+        assert instance.take_startup_action() is None
+    finally:
+        instance.shutdown()

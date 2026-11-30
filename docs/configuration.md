@@ -150,13 +150,27 @@
 - 单文件超过 5 MB 轮转。
 - 清空：`log_cleanup` 打开时，启动与保存这三项设置时删掉超过 `log_retention_days` 天的 `*.log`。
 - 格式：`[级别] [YYYY-MM-DD HH:MM:SS] 消息`。
-- `diagnose=False`：不把局部变量写进日志，避免把路径、密钥一类内容带出去。
-- 标准库 `logging`（`http.server`、PyMuPDF 等）的输出被接到 loguru，`pythonw` 下不会丢。
+- 不打印局部变量：只格式化调用方给出的参数，避免把路径、密钥一类内容带出去。
+- 第三方库（`http.server`、PyMuPDF 等）的标准库 `logging` 输出走同一个根记录器，`pythonw` 下不会丢。
 - 未捕获异常由 `sys.excepthook` / `threading.excepthook` 记录后弹原生窗口，窗口里给出错误、时间与日志文件路径。
 
 日志路径永远是绝对路径，由 `app/paths.py::LOG_DIR` 决定。
 
-「自动清空」不走 loguru 的 `retention`：它只在轮转那一刻触发，日志目录一直没涨到 5 MB 就永远不清。改成启动时扫一遍 `logs\*.log`，按修改时间删；另一个进程正开着的文件删不掉，跳过，下次启动再试。
+「自动清空」不靠轮转：轮转只在文件涨到 5 MB 时触发，日志目录一直没涨到就永远不清。启动时扫一遍 `logs\*.log`，按修改时间删；另一个进程正开着的文件删不掉，跳过，下次启动再试。
+
+### 4.1 右键菜单
+
+设置页「右键菜单」一节控制两个资源管理器动词。它们不在 `app.json` 里，注册表才是唯一真相：
+
+```
+HKCU\Software\Classes\SystemFileAssociations\.pdf\shell\PdfImageEditor.Open
+HKCU\Software\Classes\SystemFileAssociations\.pdf\shell\PdfImageEditor.Preprocess
+```
+
+- `command` 的值是 `"<pythonw>" "<main.pyw>" "%1"`；预处理那条多一个 `--preprocess`。
+- 只写当前用户，不需要管理员权限；注销只删这两个键，不动 `.pdf` 的其它关联。
+- 菜单文案在注册时按当前界面语言写入，切语言时会重写已注册项。
+- 程序路径变了（换目录、换虚拟环境）时，重新开关一次即可指向新位置。
 
 ## 5. 运行期目录
 

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import threading
@@ -21,7 +22,6 @@ from typing import Any
 
 import pymupdf
 import webview
-from loguru import logger
 
 from app import i18n, paths, settings
 from app import version as version_module
@@ -48,9 +48,11 @@ from app.models import (
     TextObject,
     TextRun,
 )
-from app.system import clipboard, opener, preprocess
+from app.system import clipboard, opener, preprocess, shell_menu
 from app.system import theme as theme_tool
 from app.system.asset_server import AssetServer
+
+logger = logging.getLogger(__name__)
 
 PREVIEW_PX = 320
 CANVAS_PX = 1600
@@ -62,7 +64,12 @@ PX_TO_PT = 72.0 / 96.0
 
 
 class EditorApi:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        startup_path: str | None = None,
+        startup_preprocess: bool = False,
+    ) -> None:
         self._lock = RLock()
         self._store = ImageStore()
         self._doc: PdfDocument | None = None
@@ -87,6 +94,12 @@ class EditorApi:
         _sweep_backups(paths.backup_dir(), int(self._settings.get("backup_retention_days", 30)))
         self._close_confirmed = False
         self._restart_requested = False
+        # 右键菜单 / 命令行传进来的文件：页面就绪后自己来取一次，取完即清。
+        self._startup_action: dict[str, Any] | None = (
+            {"path": str(startup_path), "preprocess": bool(startup_preprocess)}
+            if startup_path
+            else None
+        )
 
     # ---- 装配 ----
 
@@ -107,7 +120,7 @@ class EditorApi:
         try:
             self._window.set_title(i18n.t("app.title"))
         except Exception as error:
-            logger.debug("修改窗口标题失败: {}", error)
+            logger.debug("修改窗口标题失败: %s", error)
 
     @property
     def settings_snapshot(self) -> dict[str, Any]:
@@ -132,6 +145,16 @@ class EditorApi:
     def get_state(self) -> dict[str, Any]:
         with self._lock:
             return self._snapshot()
+
+    def take_startup_action(self) -> dict[str, Any] | None:
+        """右键菜单 / 命令行带来的「打开」或「打开并预处理」。
+
+        只返回一次：页面刷新时不该把用户已经关掉的文档又打开一遍。
+        """
+        with self._lock:
+            action = self._startup_action
+            self._startup_action = None
+            return dict(action) if action else None
 
     def poll_task(self, task_id: str) -> dict[str, Any]:
         with self._lock:
@@ -199,7 +222,7 @@ class EditorApi:
         try:
             result = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=directory)
         except Exception as error:  # 对话框打不开时返回空，由界面提示
-            logger.warning("打开目录对话框失败: {}", error)
+            logger.warning("打开目录对话框失败: %s", error)
             return None
         return _first_path(result)
 
@@ -233,11 +256,11 @@ class EditorApi:
                 width, height = doc.page_pt_size(index)
                 pages.append(PageInfo(index=index, width=width, height=height))
         except AppError as exc:
-            logger.warning("打开失败 {}: {}", path, exc)
+            logger.warning("打开失败 %s: %s", path, exc)
             self._finish_task(task_id, "error", str(exc))
             return
         except Exception:
-            logger.exception("打开失败 {}", path)
+            logger.exception("打开失败 %s", path)
             self._finish_task(task_id, "error", i18n.t("error.unexpected"))
             return
 
@@ -253,7 +276,7 @@ class EditorApi:
             self._state = DocumentState(path=doc.path, pages=pages, loaded=set())
             self._stack = UndoStack(self._state, limit=int(self._settings["undo_limit"]))
             self._finish_task(task_id, "ready")
-        logger.info("已打开 {} 共 {} 页", path, len(pages))
+        logger.info("已打开 %s 共 %s 页", path, len(pages))
 
     def offer_drop(self, path: str) -> None:
         """把拖进窗口的文件交给页面。
@@ -269,7 +292,7 @@ class EditorApi:
                 f"window.host && window.host.dropPath ? void window.host.dropPath({literal}) : null"
             )
         except Exception:
-            logger.exception("把拖入的文件交给页面失败 {}", path)
+            logger.exception("把拖入的文件交给页面失败 %s", path)
 
     # ---- 渲染 ----
 
@@ -855,7 +878,7 @@ class EditorApi:
                 try:
                     result = trim_ops.trim_white(self._store.get(obj.image_id), threshold)
                 except Exception as exc:
-                    logger.warning("裁白边失败 {}: {}", obj.id, exc)
+                    logger.warning("裁白边失败 %s: %s", obj.id, exc)
                     continue
                 if result is None:
                     continue
@@ -920,7 +943,7 @@ class EditorApi:
         try:
             result = merge_ops.merge(clones, store)
         except Exception as exc:
-            logger.warning("合并图片失败: {}", exc)
+            logger.warning("合并图片失败: %s", exc)
             with self._lock:
                 snapshot = self._snapshot()
             return {
@@ -1045,13 +1068,13 @@ class EditorApi:
         try:
             report = save_to_disk(source, target, state, store, backup_dir=paths.backup_dir())
         except AppError as exc:
-            logger.warning("保存失败 {}: {}", target, exc)
+            logger.warning("保存失败 %s: %s", target, exc)
             with self._lock:
                 # 文件没动过，编辑也还在：只把句柄接回去，不重建状态。
                 self._restore_handle(source)
             return {"ok": False, "message": str(exc)}
         except Exception:
-            logger.exception("保存失败 {}", target)
+            logger.exception("保存失败 %s", target)
             with self._lock:
                 self._restore_handle(source)
             return {"ok": False, "message": i18n.t("error.unexpected")}
@@ -1070,11 +1093,11 @@ class EditorApi:
                     self._reset_to_file(target)
                 except Exception:
                     # 文件已经写好了，只是界面没能跟上；这不能报成「保存失败」。
-                    logger.exception("保存后重新打开失败 {}", target)
+                    logger.exception("保存后重新打开失败 %s", target)
                     report.warnings.append(
                         {"page": None, "code": "reopen_failed", "detail": str(target)}
                     )
-        logger.info("已保存 {}，替换 {} 张图", target, report.replaced)
+        logger.info("已保存 %s，替换 %s 张图", target, report.replaced)
         return {"ok": True, **report.to_dict(), "generation": self._generation}
 
     def _new_cache(self, doc: PdfDocument) -> RenderCache:
@@ -1086,7 +1109,7 @@ class EditorApi:
         try:
             doc = PdfDocument.open(path, self._store)
         except AppError:
-            logger.exception("保存失败后无法重新打开 {}", path)
+            logger.exception("保存失败后无法重新打开 %s", path)
             self._doc = None
             self._cache = None
             return
@@ -1114,7 +1137,7 @@ class EditorApi:
         try:
             doc = PdfDocument.open(path, self._store)
         except AppError:
-            logger.exception("保存后无法重新打开 {}", path)
+            logger.exception("保存后无法重新打开 %s", path)
             return False
 
         try:
@@ -1139,7 +1162,7 @@ class EditorApi:
                     return False
                 fresh[index] = extracted
         except Exception:
-            logger.exception("保存后重建基线失败 {}", path)
+            logger.exception("保存后重建基线失败 %s", path)
             doc.close()
             return False
 
@@ -1182,7 +1205,7 @@ class EditorApi:
                 self._generation += 1
                 self._reset_to_file(path)
             except AppError as exc:
-                logger.warning("重新加载失败 {}: {}", path, exc)
+                logger.warning("重新加载失败 %s: %s", path, exc)
                 self._restore_handle(path)
                 return {"ok": False, "message": str(exc)}
             return self._snapshot()
@@ -1213,7 +1236,7 @@ class EditorApi:
             self._cache = None
             self._stack = None
             self._state = DocumentState(loaded=set())
-        logger.info("已关闭 {}", path)
+        logger.info("已关闭 %s", path)
         with self._lock:
             return {**self._snapshot(), "ok": True}
 
@@ -1269,7 +1292,7 @@ class EditorApi:
                     pass
                 return {"ok": False, "message": i18n.t("error.save_failed", reason=str(exc))}
 
-            logger.info("已导出 {} 页到 {}", len(pages), target)
+            logger.info("已导出 %s 页到 %s", len(pages), target)
             return {
                 "ok": True,
                 "path": str(target),
@@ -1394,7 +1417,7 @@ class EditorApi:
         try:
             new_data, report = tablelines.straighten(data, min_span=min_span)
         except Exception as exc:
-            logger.warning("表格框线处理失败: {}", exc)
+            logger.warning("表格框线处理失败: %s", exc)
             with self._lock:
                 snapshot = self._snapshot()
             return {
@@ -1503,14 +1526,14 @@ class EditorApi:
                 lambda done, total: self._set_progress(task_id, done, total),
             )
         except AppError as exc:
-            logger.warning("预处理失败 {}: {}", source, exc)
+            logger.warning("预处理失败 %s: %s", source, exc)
             self._finish_task(task_id, "error", str(exc))
             return
         except Exception:
-            logger.exception("预处理失败 {}", source)
+            logger.exception("预处理失败 %s", source)
             self._finish_task(task_id, "error", i18n.t("error.unexpected"))
             return
-        logger.info("预处理完成 {} -> {}（{} 张图）", source, target, count)
+        logger.info("预处理完成 %s -> %s（%s 张图）", source, target, count)
         self._finish_task(task_id, "ready", result={"path": str(target), "count": count})
 
     def _set_progress(self, task_id: str, done: int, total: int) -> None:
@@ -1530,7 +1553,7 @@ class EditorApi:
                 settings.save_reference(merged)
                 self._reference = settings.load_reference()
             except AppError as exc:
-                logger.warning("保存参考线失败: {}", exc)
+                logger.warning("保存参考线失败: %s", exc)
                 return {**self._snapshot(), "ok": False, "message": str(exc)}
             return self._snapshot()
 
@@ -1544,7 +1567,7 @@ class EditorApi:
                 settings.save_align(merged)
                 self._align = settings.load_align()
             except AppError as exc:
-                logger.warning("保存对齐线失败: {}", exc)
+                logger.warning("保存对齐线失败: %s", exc)
                 return {**self._snapshot(), "ok": False, "message": str(exc)}
             return self._snapshot()
 
@@ -1559,14 +1582,47 @@ class EditorApi:
                 settings.save_app(merged)
                 self._settings = settings.load_app()
             except AppError as exc:
-                logger.warning("保存设置失败: {}", exc)
+                logger.warning("保存设置失败: %s", exc)
                 return {**self._snapshot(), "ok": False, "message": str(exc)}
             # 只有动了日志三件套才重配日志：其余设置不该顺手把文件重开一遍。
             if isinstance(patch, dict) and any(str(key).startswith("log_") for key in patch):
                 settings.apply_log_settings(self._settings)
+            previous = i18n.current()
             i18n.set_language(self._settings["language"])
+            if i18n.current() != previous:
+                # 右键菜单的文案写在注册表里，语言变了要跟着换。
+                shell_menu.refresh_labels()
             self._retitle()
             return self._snapshot()
+
+    def shell_menu_status(self) -> dict[str, Any]:
+        """资源管理器右键菜单两项的注册状态。以注册表为准，不读设置。"""
+        try:
+            return {"ok": True, **shell_menu.status()}
+        except OSError as error:
+            logger.warning("读取右键菜单状态失败: %s", error)
+            return {"ok": False, "message": i18n.t("error.shell_menu_failed", reason=error)}
+
+    def register_shell_menu(self, kind: str) -> dict[str, Any]:
+        """注册一项右键菜单。``kind`` 是 ``open`` 或 ``preprocess``。"""
+        return self._set_shell_menu(kind, True)
+
+    def unregister_shell_menu(self, kind: str) -> dict[str, Any]:
+        """注销一项右键菜单。"""
+        return self._set_shell_menu(kind, False)
+
+    def _set_shell_menu(self, kind: str, enabled: bool) -> dict[str, Any]:
+        try:
+            if enabled:
+                shell_menu.register(str(kind))
+            else:
+                shell_menu.unregister(str(kind))
+        except ValueError as error:  # 未知的 kind
+            return {"ok": False, "message": i18n.t("error.invalid_argument", name=str(error))}
+        except OSError as error:
+            logger.warning("修改右键菜单失败 %s: %s", kind, error)
+            return {"ok": False, "message": i18n.t("error.shell_menu_failed", reason=error)}
+        return {"ok": True, **shell_menu.status()}
 
     def set_language(self, code: str) -> dict[str, Any]:
         return self.update_settings({"language": code})
@@ -1581,7 +1637,7 @@ class EditorApi:
                 settings.save_app(merged)
                 self._settings = settings.load_app()
             except AppError as exc:
-                logger.warning("保存设置失败: {}", exc)
+                logger.warning("保存设置失败: %s", exc)
                 return {**self._snapshot(), "ok": False, "message": str(exc)}
             i18n.set_language(self._settings["language"])
             self._retitle()
@@ -1661,7 +1717,7 @@ class EditorApi:
         try:
             self._window.destroy()
         except Exception as error:  # 窗口已经关了或平台不支持
-            logger.debug("关闭窗口失败: {}", error)
+            logger.debug("关闭窗口失败: %s", error)
 
     def reset_settings(self) -> dict[str, Any]:
         """把应用设置、参考线、快捷键全部恢复默认。
@@ -1677,10 +1733,11 @@ class EditorApi:
                 self._reference = settings.load_reference()
                 self._align = settings.load_align()
             except AppError as exc:
-                logger.warning("重置设置失败: {}", exc)
+                logger.warning("重置设置失败: %s", exc)
                 return {**self._snapshot(), "ok": False, "message": str(exc)}
             settings.apply_log_settings(self._settings)
             i18n.set_language(self._settings["language"])
+            shell_menu.refresh_labels()
             self._retitle()
             return self._snapshot()
 
@@ -1904,10 +1961,10 @@ def _sweep_backups(directory: Path, retention_days: int) -> None:
     try:
         removed = sweep_backups(directory, retention_days)
     except OSError:
-        logger.warning("清理过期备份失败 {}", directory)
+        logger.warning("清理过期备份失败 %s", directory)
         return
     if removed:
-        logger.info("已清理 {} 份过期备份", removed)
+        logger.info("已清理 %s 份过期备份", removed)
 
 
 def _first_path(result: Any) -> str | None:

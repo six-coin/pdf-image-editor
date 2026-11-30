@@ -10,13 +10,15 @@ WebView2 通过 ``http://127.0.0.1:<port>`` 取页面位图、图片预览和静
 
 from __future__ import annotations
 
+import logging
 import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from loguru import logger
+logger = logging.getLogger(__name__)
+
 
 _MIME = {
     ".html": "text/html; charset=utf-8",
@@ -59,7 +61,7 @@ class AssetServer:
             target=self._httpd.serve_forever, name="asset-server", daemon=True
         )
         self._thread.start()
-        logger.info("资源服务已启动 {}", self.base_url)
+        logger.info("资源服务已启动 %s", self.base_url)
 
     def stop(self) -> None:
         if self._httpd is not None:
@@ -115,7 +117,7 @@ class AssetServer:
             else:
                 self._not_found(handler)
         except Exception:
-            logger.exception("资源请求失败 {}", handler.path)
+            logger.exception("资源请求失败 %s", handler.path)
             self._send(handler, b"error", "text/plain; charset=utf-8", _NO_CACHE, 500)
 
     def _serve_page(self, handler, name: str, query: dict) -> None:

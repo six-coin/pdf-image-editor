@@ -101,22 +101,39 @@ def _install_file_drop(window: webview.Window, api: EditorApi) -> None:
     window.events.loaded += on_loaded
 
 
-def main() -> None:
+def _startup_args(argv: list[str] | None) -> tuple[str | None, bool]:
+    """解析命令行：``[--preprocess] <pdf>``。
+
+    资源管理器的右键菜单就是这么调起来的。认不出来的参数直接忽略——多一个
+    引号或一个旧参数不该让程序打不开。
+    """
+    path: str | None = None
+    preprocess = False
+    for item in argv or []:
+        if item == "--preprocess":
+            preprocess = True
+        elif not item.startswith("-") and path is None:
+            path = item
+    return path, preprocess
+
+
+def main(argv: list[str] | None = None) -> None:
     # 第一件事：把工作目录钉在程序目录。之后不再改，见 bootstrap.ensure_cwd。
     bootstrap.ensure_cwd()
     warnings = bootstrap.prepare()
 
-    api = _run(warnings)
+    api = _run(warnings, argv)
     if api is not None and api.restart_requested:
         _relaunch()
 
 
-def _run(warnings: list[str]) -> EditorApi | None:
+def _run(warnings: list[str], argv: list[str] | None = None) -> EditorApi | None:
     # 日志文件名跟入口名走：main.pyw 写 main_*.log。
     logging_setup.setup("main")
 
+    startup_path, startup_preprocess = _startup_args(argv)
     try:
-        api = EditorApi()
+        api = EditorApi(startup_path=startup_path, startup_preprocess=startup_preprocess)
     except ConfigError as error:
         logging_setup.fatal(str(error))
         return None

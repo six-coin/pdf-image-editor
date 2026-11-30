@@ -38,7 +38,7 @@ app/
 ├─ models.py                  Rect / ImageObject / PageInfo / DocumentState
 ├─ settings.py                app.json 读写、夹取、补默认值
 ├─ i18n.py                    文案查表
-├─ logging_setup.py           loguru + 钩子 + 致命错误弹窗
+├─ logging_setup.py           标准库 logging + 钩子 + 致命错误弹窗
 ├─ locales/                   zh-CN.json / en-US.json
 ├─ core/                      纯逻辑，零界面依赖
 │  ├─ units.py                pt/mm 换算、页码范围解析
@@ -57,9 +57,10 @@ app/
 │  ├─ undo.py                 命令栈
 │  └─ save.py                 保存 + 保存报告
 ├─ system/                    唯一直接接触 Windows 的地方
-│  ├─ clipboard.py            剪贴板取图（Win32 + DIB 解析）
+│  ├─ clipboard.py            剪贴板取图（文件 / PNG / JFIF / DIB）
 │  ├─ asset_server.py         本地资源服务（页面位图 / 图片 / 静态文件）
 │  ├─ opener.py               用系统默认程序打开
+│  ├─ shell_menu.py           资源管理器右键菜单的注册与注销（HKCU）
 │  └─ preprocess.py           黑白化预处理
 └─ ui/web/                    pywebview 界面
    ├─ app.py                  窗口装配与关闭拦截
@@ -204,7 +205,7 @@ app/
 | `models` | 数据结构与形状运算 | 不读写文件 |
 | `i18n` | 扫描语言目录、查表、填占位符 | 不关心调用者是谁 |
 | `errors` | 异常类型；抛出时把文案取好 | 不含逻辑 |
-| `logging_setup` | 配置 loguru、装 `sys.excepthook` 与 `threading.excepthook`、致命错误弹窗 | 不写业务日志 |
+| `logging_setup` | 配置标准库 `logging`、装 `sys.excepthook` 与 `threading.excepthook`、致命错误弹窗 | 不写业务日志 |
 | `core.units` | pt/mm 换算、页码范围解析 | 不认识 PDF 也不认识界面 |
 | `core.geometry` | 夹取、手柄缩放（角等比 / 边单向）、命中测试、切分矩阵 | 不碰 PyMuPDF 页面 |
 | `core.imagestore` | 内容寻址存取、缩略图、垃圾回收 | 不知道图属于谁 |
@@ -231,7 +232,8 @@ app/
 bootstrap.ensure_cwd()              cwd 钉在程序目录，只此一次
 bootstrap.prepare()                建目录；把数据目录搬迁的结果交给日志
 logging_setup.setup("main")        默认级别先开文件，崩溃路径也留得下日志
-  → EditorApi()                     读配置；配置损坏在这里就抛；读完调
+  → 解析 argv                      [--preprocess] <pdf>（右键菜单传进来的）
+  → EditorApi(startup_path, ...)   读配置；配置损坏在这里就抛；读完调
                                     settings.apply_log_settings() 按用户设置重配
   → AssetServer(api, store, WEB_DIR).start()
   → i18n.set_language(config["language"])
@@ -241,6 +243,8 @@ logging_setup.setup("main")        默认级别先开文件，崩溃路径也留
   → 退出时 server.stop() + api.shutdown()
   → 用户点过「立即重启」就拉起新进程
 ```
+
+页面加载完会调一次 `take_startup_action()`：有文件就按正常打开流程打开，`--preprocess` 时再接着跑预处理。
 
 窗口尺寸取屏幕的 85%；最小 960×640 按屏幕物理像素算，传给 pywebview 前按 DPI 换算成逻辑像素（pywebview 内部会再乘一次缩放比例）。`background_color` 必须和页面的 `--bg` 一致，否则深色模式下首帧会闪一下白。
 
@@ -553,6 +557,22 @@ replace_image(id, path) → 校验能解析成图片 → push ImageReplaced → 
 
 整张都够白或本来就没有浅色边的图片跳过；全部跳过时不产生撤销记录，返回 `ok=False`。
 
+### 6.17 资源管理器右键菜单
+
+`system/shell_menu.py` 只写 `HKCU\Software\Classes\SystemFileAssociations\.pdf\shell`，
+不需要管理员权限，也不碰别人写的动词：
+
+| kind | 动词键 | 命令 |
+|---|---|---|
+| `open` | `PdfImageEditor.Open` | `"<pythonw>" "<main.pyw>" "%1"` |
+| `preprocess` | `PdfImageEditor.Preprocess` | `"<pythonw>" "<main.pyw>" --preprocess "%1"` |
+
+注册状态**以注册表为准**：设置面板每次打开都问 `shell_menu_status()`，用户在外面删掉
+菜单项后开关会自己回到「关」。切换语言时 `refresh_labels()` 重写已注册项的文案。
+
+`--preprocess` 的等价操作是：打开新实例 → 选预处理 → 预处理完选「打开」。程序里
+省掉第一步的选择框（源文件就是刚打开的那份），目标文件仍让用户选，处理完自动打开结果。
+
 ## 7. 前后端契约
 
 ### 7.1 快照
@@ -604,7 +624,7 @@ replace_image(id, path) → 校验能解析成图片 → push ImageReplaced → 
 
 | 类别 | 方法 |
 |---|---|
-| 读取 | `get_state` `get_strings` `poll_task` |
+| 读取 | `get_state` `get_strings` `poll_task` `take_startup_action` |
 | 文档 | `browse_pdf` `open_path` `reload_document` `close_document` |
 | 渲染 | `load_page`（另：`render_page` 供资源服务内部调用） |
 | 选择 | `select` |
@@ -617,6 +637,7 @@ replace_image(id, path) → 校验能解析成图片 → push ImageReplaced → 
 | 保存导出 | `save_document` `browse_save` `export_pages` |
 | 剪贴板 / 外部 | `paste_image` `edit_external` `replace_image` |
 | 其它 | `preprocess_pdf` `update_reference` `update_settings` `set_language` `reset_settings` |
+| 右键菜单 | `shell_menu_status` `register_shell_menu` `unregister_shell_menu` |
 | 拖拽 | `offer_drop`（后端 → 页面，不是页面调的） |
 | 数据目录 | `set_data_dir` `reset_data_dir` `restart_app` |
 | 关闭 | `answer_close` |

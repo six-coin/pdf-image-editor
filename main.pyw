@@ -15,7 +15,7 @@ def _run() -> None:
     from app import bootstrap
     from app.ui.web.app import main
 
-    bootstrap.guard(main, "main")
+    bootstrap.guard(lambda: main(sys.argv[1:]), "main")
 
 
 if __name__ == "__main__":
