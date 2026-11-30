@@ -324,11 +324,14 @@ async function init() {
   if (snapshot.doc.page_count) fitWidth();
   if (snapshot.first_run) await runFirstRun();
 
-  // 右键菜单 / 命令行带进来的文件：打开完再看要不要接着预处理。
+  // 右键菜单 / 命令行带进来的文件：打开，或直接开始预处理。
   const startup = await call('take_startup_action');
   if (startup && startup.path) {
-    const opened = await actions.openFile(startup.path);
-    if (opened && startup.preprocess) await actions.preprocessStartup();
+    if (startup.preprocess) {
+      await actions.preprocessStartup(startup.path);
+    } else {
+      await actions.openFile(startup.path);
+    }
   }
 }
 

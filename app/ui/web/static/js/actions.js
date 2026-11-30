@@ -490,11 +490,11 @@ export async function preprocessPdf() {
 }
 
 /**
- * 右键菜单「预处理」进来的：源文件已经打开，跳过第一个选择框，
+ * 右键菜单「预处理」进来的：实例是空的，源文件用传进来的路径，
  * 目标文件照旧让用户选，处理完直接把结果打开。
  */
-export async function preprocessStartup() {
-  const started = await call('preprocess_pdf', 'current');
+export async function preprocessStartup(path) {
+  const started = await call('preprocess_pdf', 'other', path);
   if (!started) return;
   if (!started.ok) {
     if (started.reason !== 'cancel') toast(started.message || T('error.unexpected'), false);

@@ -60,11 +60,15 @@ def register(kind: str) -> None:
     """写入（或更新）一个动词。重复调用是安全的。"""
     key = _verb_key(kind)
     label = i18n.t(_VERBS[kind][1])
-    with winreg.CreateKeyEx(key, 0, winreg.KEY_WRITE) as verb:
+    with winreg.CreateKeyEx(
+        winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_WRITE
+    ) as verb:
         winreg.SetValueEx(verb, "", 0, winreg.REG_SZ, label)
         winreg.SetValueEx(verb, "Icon", 0, winreg.REG_SZ, f'"{bootstrap.pythonw()}",0')
         winreg.SetValueEx(verb, "MultiSelectModel", 0, winreg.REG_SZ, _MULTI_SELECT)
-    with winreg.CreateKeyEx(f"{key}\\command", 0, winreg.KEY_WRITE) as command:
+    with winreg.CreateKeyEx(
+        winreg.HKEY_CURRENT_USER, f"{key}\\command", 0, winreg.KEY_WRITE
+    ) as command:
         winreg.SetValueEx(command, "", 0, winreg.REG_SZ, _command(kind))
     logger.info("已注册右键菜单：%s", label)
 

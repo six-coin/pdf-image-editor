@@ -147,7 +147,7 @@ class EditorApi:
             return self._snapshot()
 
     def take_startup_action(self) -> dict[str, Any] | None:
-        """右键菜单 / 命令行带来的「打开」或「打开并预处理」。
+        """右键菜单 / 命令行带来的「打开」或「预处理」请求。
 
         只返回一次：页面刷新时不该把用户已经关掉的文档又打开一遍。
         """
@@ -1465,12 +1465,15 @@ class EditorApi:
 
     # ---- 预处理 ----
 
-    def preprocess_pdf(self, source_mode: str = "other") -> dict[str, Any]:
+    def preprocess_pdf(
+        self, source_mode: str = "other", source_path: str = ""
+    ) -> dict[str, Any]:
         """选源文件、选目标文件，然后把黑白化丢进线程池。
 
-        ``source_mode="current"`` 直接用当前打开的文档当源文件，省掉一次选文件。
-        有未保存修改时拒绝：处理的是磁盘上的版本，不是内存里的编辑，跑完再打开
-        结果就会「吃掉」那些改动。
+        ``source_path`` 非空时直接用它当源文件（右键菜单「预处理」走这条），
+        不需要先打开文档；``source_mode="current"`` 用当前打开的文档当源文件，
+        省掉一次选文件。有未保存修改时拒绝：处理的是磁盘上的版本，不是内存里
+        的编辑，跑完再打开结果就会「吃掉」那些改动。
         """
         if self._window is None:
             return {"ok": False, "reason": "unavailable", "message": i18n.t("error.unexpected")}
@@ -1479,7 +1482,14 @@ class EditorApi:
             current = self._doc.path if self._doc is not None else None
             dirty = bool(self._stack and self._stack.dirty)
 
-        if str(source_mode) == "current":
+        if source_path:
+            source = Path(source_path)
+            if not source.is_file():
+                return {
+                    "ok": False,
+                    "message": i18n.t("error.pdf_open", name=source.name),
+                }
+        elif str(source_mode) == "current":
             if current is None:
                 return {"ok": False, "message": i18n.t("error.no_document")}
             if dirty:

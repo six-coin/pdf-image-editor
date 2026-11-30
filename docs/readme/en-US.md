@@ -524,7 +524,7 @@ Settings are grouped into blocks — General, Image processing, Text boxes, High
 | Keep logs for (days) | 1–365 | 30 by default; has no effect while the switch above is off |
 | Keep backups for (days) | 1–3650 | 30 by default; at startup, backups in `backup\` older than this are deleted |
 | Context menu: Open | On / Off | Shows "Open with PDF Image Editor" when right-clicking a PDF in Explorer; opens a new instance |
-| Context menu: Preprocess | On / Off | Shows "Preprocess with PDF Image Editor": opens a new instance, starts preprocessing, and opens the result when done |
+| Context menu: Preprocess | On / Off | Shows "Preprocess with PDF Image Editor": opens an empty instance and preprocesses this file, then opens the result |
 | Shortcuts | Two scopes | Click a field then press the combination; "Reset shortcuts" restores keys only |
 
 Shortcuts are normalised through `event.code`, so `Ctrl+Shift+S` and `Ctrl+S` never get confused by Shift changing the character, and the same bindings work on any keyboard layout.

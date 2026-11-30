@@ -1037,6 +1037,30 @@ def test_preprocess_current_needs_a_document(editor):
     assert "文档" in result["message"]
 
 
+def test_preprocess_with_source_path_needs_no_open_document(editor, pdf_factory, tmp_path, wait):
+    """右键菜单「预处理」：实例是空的，直接处理传进来的文件。"""
+    instance, _server = editor
+    source = pdf_factory("raw.pdf")
+    target = tmp_path / "bw.pdf"
+    instance._window = _StubWindow(str(target))  # noqa: SLF001
+
+    started = instance.preprocess_pdf("other", str(source))
+    assert started["ok"] is True
+    status = wait(instance, started["task"])
+    assert status["state"] == "ready"
+    assert target.is_file()
+    # 源文件没有被打开，界面还是空实例。
+    assert instance.get_state()["doc"]["path"] == ""
+
+
+def test_preprocess_with_missing_source_path_reports_error(editor, tmp_path):
+    instance, _server = editor
+    instance._window = _StubWindow(str(tmp_path / "bw.pdf"))  # noqa: SLF001
+    result = instance.preprocess_pdf("other", str(tmp_path / "nope.pdf"))
+    assert result["ok"] is False
+    assert "nope.pdf" in result["message"]
+
+
 def test_external_edit_cleans_temp_on_failure(editor, opened, monkeypatch, tmp_path):
     from app import paths
 

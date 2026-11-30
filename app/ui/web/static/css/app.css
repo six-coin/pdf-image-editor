@@ -902,6 +902,21 @@ body.saving {
   margin: 0;
 }
 
+/* 右键菜单：说明与两项同属一块，行距比大块之间的 18px 紧一档。 */
+.settings-menu-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-menu-block .field {
+  gap: 3px;
+}
+
+.settings-menu-block .about-hint {
+  margin: 0;
+}
+
 .key-section {
   display: flex;
   flex-direction: column;

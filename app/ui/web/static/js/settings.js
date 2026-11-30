@@ -860,21 +860,26 @@ export async function openSettings() {
 
     block('settings.context_menu');
 
+    // 整块收在一个容器里：说明与两项之间的间距比大块之间的 18px 紧一档。
+    const menuBlock = document.createElement('div');
+    menuBlock.className = 'settings-menu-block';
+
     const menuHint = document.createElement('p');
     menuHint.className = 'about-hint';
     menuHint.textContent = T('settings.context_menu_hint');
-    body.appendChild(menuHint);
+    menuBlock.appendChild(menuHint);
 
-    body.appendChild(
+    menuBlock.appendChild(
       menuRow('open', 'settings.context_menu_open', 'settings.context_menu_open_hint')
     );
-    body.appendChild(
+    menuBlock.appendChild(
       menuRow(
         'preprocess',
         'settings.context_menu_preprocess',
         'settings.context_menu_preprocess_hint'
       )
     );
+    body.appendChild(menuBlock);
 
     block('settings.shortcuts');
 
