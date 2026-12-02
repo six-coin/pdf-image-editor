@@ -298,3 +298,19 @@ def test_long_stub_at_a_t_junction_is_trimmed():
     gray = _gray(_decode(tablelines.straighten(_encode(image))[0]))
     for y in range(543, 547):
         assert int(gray[y, 400]) == 255
+
+
+def test_lines_touching_the_edge_are_rejected():
+    """线心贴边时 3px 的线会有一半落在画布外，整张图拒绝处理。"""
+    image = _canvas(600, 400)
+    _draw_h(image, 0, 100, 500, thickness=1, wobble=0.0)
+    _draw_h(image, 200, 100, 500, wobble=0.0)
+    _draw_v(image, 100, 0, 399, wobble=0.0)
+    _draw_v(image, 500, 0, 399, wobble=0.0)
+
+    data = _encode(image)
+    png, report = tablelines.straighten(data)
+
+    assert report.applied is False
+    assert report.reason == "edge_too_close"
+    assert png == data

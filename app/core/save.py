@@ -245,6 +245,9 @@ def save(
         raise SaveError(key="error.save_failed", reason=str(exc)) from exc
 
     try:
+        # 加页只存在内存模型里，源文件里没有；重新打开源文件后先补回去。
+        for width, height in state.added_pages:
+            doc.new_page(-1, width=width, height=height)
         report.pages = doc.page_count
         _apply_preserve(doc, state, store, report)
         doc.save(temp_path, garbage=4, deflate=True)

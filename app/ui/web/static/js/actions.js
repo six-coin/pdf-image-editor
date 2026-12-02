@@ -1,6 +1,7 @@
 /* 动作：所有会改后端状态的操作集中在这里，点击与快捷键共用同一份实现。 */
 
 import { call, T, toast } from './bridge.js';
+import { scrollToPage } from './canvas.js';
 import { askUnsaved, openModal } from './modal.js';
 import { currentMode } from './modes.js';
 import { apply, selectedIds } from './render.js';
@@ -105,6 +106,19 @@ export async function openPdf() {
   const path = await call('browse_pdf');
   if (!path) return;
   await openFile(path);
+}
+
+/** 在末尾加一页空白页，尺寸跟最后一页一致；加完滚过去看它。 */
+export async function addPage() {
+  const snapshot = await call('add_page');
+  if (!snapshot) return;
+  apply(snapshot);
+  if (snapshot.ok === false) {
+    if (snapshot.message) toast(snapshot.message, false);
+    return;
+  }
+  const total = snapshot.pages ? snapshot.pages.length : 0;
+  if (total) scrollToPage(total - 1);
 }
 
 const WARNING_KEYS = {

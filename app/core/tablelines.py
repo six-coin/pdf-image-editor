@@ -97,9 +97,14 @@ def straighten(data: bytes, min_span: int = DEFAULT_MIN_SPAN) -> tuple[bytes, Ta
     draw_h = _merge(accepted_h, "h")
     draw_v = _merge(accepted_v, "v")
 
+    # 拉直后的线不能超出图片：线心贴边时 3px 的线会有一半落在画布外，
+    # 重绘只能画半条，还不如不处理。先算落笔范围，越界就原样退回。
+    if _layout(draw_h, draw_v, thickness, width, height):
+        return data, TableLinesReport(reason="edge_too_close")
+
     work = array.astype(np.float32)
     _erase(work, gray, accepted_h, accepted_v, thickness, width, height)
-    _draw(work, draw_h, draw_v, thickness, width, height)
+    _paint(work, draw_h, draw_v, thickness, width, height)
 
     out = np.clip(work, 0, 255).astype(np.uint8)
     pix = pymupdf.Pixmap(
@@ -599,15 +604,19 @@ def _snap(center: float, thickness: int) -> float:
     return float(np.floor(center + 0.5))
 
 
-def _draw(
-    work: np.ndarray,
+def _layout(
     horizontals: list[dict[str, Any]],
     verticals: list[dict[str, Any]],
     thickness: int,
     width: int,
     height: int,
-) -> None:
-    """画严格水平/竖直的线；交叉口按 corner / T 型分别收放端点。"""
+) -> bool:
+    """对到像素栅格、算好落笔范围；任意一条会超出图片时返回 True。
+
+    判定在夹取之前做：端点被 corner 规则推到画布外、线心贴边导致 3px 线
+    有一半在外，都算超出。夹取只是让几何保持可读，越界时调用方会直接拒绝。
+    """
+    edge_overflow = False
     for line in horizontals:
         line["center"] = _snap(line["center"], thickness)
     for line in verticals:
@@ -640,10 +649,15 @@ def _draw(
                     line["draw_x1"] = int(np.ceil(other["center"] + thickness / 2.0)) - 1
                 else:
                     line["draw_x1"] = int(round(other["center"]))
+        if line["draw_x0"] < 0 or line["draw_x1"] > width - 1:
+            edge_overflow = True
         line["draw_x0"] = max(0, line["draw_x0"])
         line["draw_x1"] = min(width - 1, line["draw_x1"])
         if line["draw_x0"] >= line["draw_x1"]:
             line["draw_x0"], line["draw_x1"] = line["x0"], line["x1"]
+        half = thickness / 2.0
+        if line["center"] - half < 0 or line["center"] + half > height:
+            edge_overflow = True
 
     for line in verticals:
         line["draw_y0"], line["draw_y1"] = line["y0"], line["y1"]
@@ -661,11 +675,28 @@ def _draw(
                     line["draw_y1"] = int(np.ceil(other["center"] + thickness / 2.0)) - 1
                 else:
                     line["draw_y1"] = int(round(other["center"]))
+        if line["draw_y0"] < 0 or line["draw_y1"] > height - 1:
+            edge_overflow = True
         line["draw_y0"] = max(0, line["draw_y0"])
         line["draw_y1"] = min(height - 1, line["draw_y1"])
         if line["draw_y0"] >= line["draw_y1"]:
             line["draw_y0"], line["draw_y1"] = line["y0"], line["y1"]
+        half = thickness / 2.0
+        if line["center"] - half < 0 or line["center"] + half > width:
+            edge_overflow = True
 
+    return edge_overflow
+
+
+def _paint(
+    work: np.ndarray,
+    horizontals: list[dict[str, Any]],
+    verticals: list[dict[str, Any]],
+    thickness: int,
+    width: int,
+    height: int,
+) -> None:
+    """按 ``_layout`` 算好的范围画线。"""
     half = thickness / 2.0
     for line in horizontals:
         xs = np.arange(line["draw_x0"], line["draw_x1"] + 1)

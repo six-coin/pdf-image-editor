@@ -1351,3 +1351,75 @@ def test_startup_action_is_returned_once(temp_config):
         assert instance.take_startup_action() is None
     finally:
         instance.shutdown()
+
+
+def test_add_page_appends_blank_page_with_last_size(editor, opened):
+    instance, _server = editor
+    opened()
+    before = instance.get_state()
+    last = before["pages"][-1]
+
+    snapshot = instance.add_page()
+
+    assert snapshot["ok"] is True
+    assert snapshot["doc"]["page_count"] == len(before["pages"]) + 1
+    assert snapshot["doc"]["dirty"] is True
+    added = snapshot["pages"][-1]
+    assert (added["w"], added["h"]) == (last["w"], last["h"])
+
+
+def test_add_page_is_written_to_disk(editor, opened):
+    instance, _server = editor
+    path = opened()
+    first_size = instance.get_state()["pages"][0]
+    instance.add_page()
+
+    assert instance.save_document()["ok"] is True
+
+    check = pymupdf.open(path)
+    try:
+        assert check.page_count == 2
+        assert check[1].rect.width == pytest.approx(first_size["w"])
+        assert check[1].rect.height == pytest.approx(first_size["h"])
+        assert check[1].get_text().strip() == ""
+    finally:
+        check.close()
+    snapshot = instance.get_state()
+    assert snapshot["doc"]["page_count"] == 2
+    assert snapshot["doc"]["dirty"] is False
+
+
+def test_add_page_survives_save_failure(editor, opened, monkeypatch):
+    instance, _server = editor
+    opened()
+    instance.add_page()
+
+    def boom(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", boom)
+    assert instance.save_document()["ok"] is False
+    # 源文件没变，但界面上的第二页必须还在。
+    assert instance.get_state()["doc"]["page_count"] == 2
+    assert instance.get_state()["doc"]["dirty"] is True
+
+
+def test_straighten_table_reports_edge_too_close(editor, opened, monkeypatch):
+    """线会超出图片时整张拒绝，界面拿到的是一句人话。"""
+    from app.core import tablelines
+
+    instance, _server = editor
+    opened()
+    obj = next(item for item in instance.get_state()["objects"] if item["kind"] == "image")
+    data = instance._store.get(obj["image"])  # noqa: SLF001
+    monkeypatch.setattr(
+        "app.ui.web.api.tablelines.straighten",
+        lambda *_args, **_kwargs: (data, tablelines.TableLinesReport(reason="edge_too_close")),
+    )
+
+    result = instance.straighten_table(obj["id"])
+
+    assert result["ok"] is False
+    assert "边缘" in result["message"]
+    after = next(item for item in result["objects"] if item["id"] == obj["id"])
+    assert after["image"] == obj["image"]

@@ -138,6 +138,8 @@ Hold `Space` and drag, or drag with the middle mouse button. Release `Space` to 
 
 The inspector footer has a page field: type a number and press Enter or click "Go". Only integers between 1 and the page count are accepted.
 
+Between the field and "Go" is **Add page**: it appends a blank page the same size as the last page and scrolls to it. Adding a page counts as an unsaved change, so closing the window still asks you to save.
+
 Jumping is instant rather than a smooth scroll: in a 50-page document, going from page 1 to page 30 loads only pages 30, 31, 29 and 32 — the 28 pages in between are never rendered.
 
 ## 7. Editing images
@@ -262,6 +264,7 @@ Select a table image and click **Straighten table lines** in the inspector. The 
 - **Fixed 3 px width**: the original width is not measured; a 2 px outer border and a 4 px inner line both become 3 px.
 - **Pure black core**: lines are drawn in `(0,0,0)` on the pixel grid, so the scanned dark grey is gone.
 - **Endpoints follow the junction type**: at a T-junction the stem stops at the crossbar's centreline (up to 9 px of overshoot still counts as the same junction), so it never pokes out past the crossbar; only at a corner does it reach the far pixel edge of the other line, filling the outer corner.
+- **Never past the edge**: if a straightened 3 px line would extend outside the image (a line hugging the border), the whole image is rejected with "A table line is too close to the image edge" and left untouched.
 - **Lines only, never text**: erasing is limited to each line's own narrow band.
 
 The result is a new image and can be undone with `Ctrl+Z`. If no table lines are found, the image is left untouched and a message says so.

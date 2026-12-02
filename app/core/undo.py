@@ -104,6 +104,8 @@ class UndoStack:
         self._index = 0
         self._serial = 0
         self._saved = 0
+        # 不进撤销栈的改动（加页）也要让文档变「脏」，否则关窗时不会提醒。
+        self._forced_dirty = False
         self._macro: list[Command] | None = None
         self._macro_label = ""
 
@@ -133,7 +135,7 @@ class UndoStack:
 
     @property
     def dirty(self) -> bool:
-        return self._position != self._saved
+        return self._forced_dirty or self._position != self._saved
 
     # ---- 修改 ----
 
@@ -173,6 +175,11 @@ class UndoStack:
 
     def mark_saved(self) -> None:
         self._saved = self._position
+        self._forced_dirty = False
+
+    def mark_dirty(self) -> None:
+        """记一笔「有改动但没进撤销栈」——目前只有加页用它。"""
+        self._forced_dirty = True
 
     # ---- 宏 ----
 

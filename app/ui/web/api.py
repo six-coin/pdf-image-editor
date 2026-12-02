@@ -278,6 +278,33 @@ class EditorApi:
             self._finish_task(task_id, "ready")
         logger.info("已打开 %s 共 %s 页", path, len(pages))
 
+    def add_page(self) -> dict[str, Any]:
+        """在末尾追加一页空白页，尺寸与最后一页相同。
+
+        加页只改内存里的文档与模型；保存时 ``core.save`` 会按
+        ``state.added_pages`` 把它补进重新打开的磁盘文件。
+        """
+        with self._lock:
+            doc = self._doc
+            stack = self._stack
+            if doc is None or stack is None:
+                return {"ok": False, "message": i18n.t("error.no_document")}
+            width, height = doc.page_pt_size(doc.page_count - 1)
+            try:
+                doc.doc.new_page(-1, width=width, height=height)
+            except Exception:
+                logger.exception("加页失败")
+                return {"ok": False, "message": i18n.t("error.unexpected")}
+            index = doc.page_count - 1
+            self._state.pages.append(PageInfo(index=index, width=width, height=height))
+            self._state.added_pages.append((width, height))
+            if self._state.loaded is not None:
+                self._state.loaded.add(index)
+            # 加页不进撤销栈，但必须让文档变脏，否则关窗时不会提醒保存。
+            stack.mark_dirty()
+            logger.info("已在末尾加一页：%s×%s pt", round(width, 2), round(height, 2))
+            return self._snapshot()
+
     def offer_drop(self, path: str) -> None:
         """把拖进窗口的文件交给页面。
 
@@ -1084,6 +1111,8 @@ class EditorApi:
             # 对不上（张数不一致）就退回完整重建。
             if self._rebase_after_save(target):
                 self._state.path = target
+                # 加页已经写进新文件，成为基线的一部分；不清掉下次保存会再补一遍。
+                self._state.added_pages.clear()
                 # 栈留着，只是把"已保存"的位置挪到当前：还能继续撤销。
                 if self._stack is not None:
                     self._stack.mark_saved()
@@ -1108,6 +1137,10 @@ class EditorApi:
         """保存失败后把文档句柄接回来，内存里的编辑原样保留。"""
         try:
             doc = PdfDocument.open(path, self._store)
+            # 保存失败时源文件里还没有加出来的页，句柄接回来时要补上，
+            # 否则界面上的页码会比实际页数多。
+            for width, height in self._state.added_pages:
+                doc.doc.new_page(-1, width=width, height=height)
         except AppError:
             logger.exception("保存失败后无法重新打开 %s", path)
             self._doc = None
@@ -1429,11 +1462,10 @@ class EditorApi:
         if not report.applied:
             with self._lock:
                 snapshot = self._snapshot()
-            key = (
-                "status.table_lines_none"
-                if report.reason == "no_lines"
-                else "status.table_lines_pending"
-            )
+            key = {
+                "no_lines": "status.table_lines_none",
+                "edge_too_close": "status.table_lines_edge",
+            }.get(report.reason, "status.table_lines_pending")
             return {
                 **snapshot,
                 "ok": False,

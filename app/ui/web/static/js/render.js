@@ -91,7 +91,10 @@ export function apply(data) {
     return;
   }
   const previous = state.data;
-  const rebuilt = !previous || previous.doc.generation !== data.doc.generation;
+  const rebuilt =
+    !previous ||
+    previous.doc.generation !== data.doc.generation ||
+    previous.pages.length !== data.pages.length;
   const changed = !previous || signature(previous.objects) !== signature(data.objects);
   const selectionChanged =
     !previous || previous.selection.join() !== data.selection.join();
@@ -134,6 +137,9 @@ function applyChrome() {
       b.disabled = !hasDoc;
     }
   );
+  document.querySelectorAll('[data-act="add-page"]').forEach((b) => {
+    b.disabled = !hasDoc;
+  });
   document.querySelectorAll('[data-act="close-doc"]').forEach((b) => {
     b.disabled = !hasDoc;
   });

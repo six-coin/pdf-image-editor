@@ -28,6 +28,7 @@ const ACTIONS = {
   preprocess: actions.preprocessPdf,
   reload: actions.reloadDoc,
   'page-jump': pageJump,
+  'add-page': actions.addPage,
   settings: openSettings,
   'toggle-theme': async () => {
     const next = state.view.theme === 'dark' ? 'light' : 'dark';

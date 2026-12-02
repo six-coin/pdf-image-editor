@@ -168,6 +168,7 @@ app/
 | `objects` | 所有画布对象：`ImageObject` / `TextObject` / `HighlightObject` |
 | `selection` | 选中的 id 列表 |
 | `removed` | 墓碑表：`{页号: [被删掉的原图位置]}` |
+| `added_pages` | 本次编辑追加到末尾的空白页尺寸（pt）；保存时补进重新打开的磁盘文件 |
 
 `objects` 是**一个**列表，靠 `kind`（`image` / `text` / `highlight`）区分。多选、一起拖动、撤销、z 序因此全部复用同一套代码；`overlays_on(page)` 取某页的文本框与荧光带，`images_on(page)` 取图片。
 
@@ -509,6 +510,11 @@ replace_image(id, path) → 校验能解析成图片 → push ImageReplaced → 
 没有识别到线时返回 `applied=False, reason="no_lines"`，图片不变。整页倾斜 >0.5°
 不在保证范围内。
 
+**不碰边缘**：重绘前先算落笔范围（`_layout`）。线心贴边时 3px 的线会有一半落在
+画布外，端点也可能被 corner 规则推到画布外；任意一条越界就整张拒绝，返回
+`applied=False, reason="edge_too_close"`，图片一个字节都不改。夹取只用于让几何
+保持可读，不能拿它掩盖越界——半条线画上去比不处理更糟。
+
 ### 6.15 图片合并
 
 多选同一页的两张以上图片，属性栏「合并图片」→ `api.merge_images`。与表格框线
@@ -573,6 +579,21 @@ replace_image(id, path) → 校验能解析成图片 → push ImageReplaced → 
 `--preprocess` 的等价操作是：打开一个空实例 → 选预处理 → 选源文件 → 预处理完选「打开」。
 程序里源文件由命令行直接给出（**不打开它**），只让用户选目标文件，处理完自动打开结果。
 
+### 6.18 加页
+
+属性栏页码框左边的「加页」→ `api.add_page`：取最后一页的 `page.rect` 尺寸，
+`doc.new_page(-1, width, height)` 追加空白页，同步往 `state.pages` 与
+`state.added_pages` 各记一笔，并 `stack.mark_dirty()`——加页不进撤销栈，但必须
+让文档变「脏」，否则关窗时不会提醒保存。
+
+保存时 `core.save` 重新打开的是**磁盘上的源文件**，内存里加的页它看不见；所以
+`save()` 先按 `state.added_pages` 把空白页补进去，再走原来的逐页处理。保存成功后
+`added_pages` 清空（页已经进入文件，成为新基线）；保存失败时 `_restore_handle`
+也会把页补回内存句柄，界面上的页数不会和实际页数对不上。
+
+前端靠 `pages.length` 变化触发整页 DOM 重建（`render.js` 的 `rebuilt`），加完自动
+滚到最后一页。
+
 ## 7. 前后端契约
 
 ### 7.1 快照
@@ -625,7 +646,7 @@ replace_image(id, path) → 校验能解析成图片 → push ImageReplaced → 
 | 类别 | 方法 |
 |---|---|
 | 读取 | `get_state` `get_strings` `poll_task` `take_startup_action` |
-| 文档 | `browse_pdf` `open_path` `reload_document` `close_document` |
+| 文档 | `browse_pdf` `open_path` `add_page` `reload_document` `close_document` |
 | 渲染 | `load_page`（另：`render_page` 供资源服务内部调用） |
 | 选择 | `select` |
 | 编辑 | `commit_transform` `delete_objects` `reorder_objects` `undo` `redo` |

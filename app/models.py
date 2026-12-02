@@ -291,6 +291,9 @@ class DocumentState:
     # 擦掉它的覆盖层就再也画不回来了（保存一次少一页的文字）。
     # ``None`` 表示调用方不跟踪装载状态，按「全都装载过」处理。
     loaded: set[int] | None = None
+    # 本次编辑里追加到末尾的空白页尺寸（pt）。保存时要把它们补进重新打开的
+    # 磁盘文件——``save`` 从源文件重新读，内存里的加页它看不见。
+    added_pages: list[tuple[float, float]] = field(default_factory=list)
 
     def mark_removed(self, page: int, rect: Rect | None) -> None:
         if rect is None:
