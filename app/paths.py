@@ -385,7 +385,9 @@ WEB_DIR = PACKAGE_DIR / "ui" / "web" / "static"
 
 APP_CONFIG_PATH = DATA_DIR / "app.json"
 
-MAIN_ENTRY = PROGRAM_DIR / "main.pyw"
+ENTRIES_DIR = PACKAGE_DIR / "entries"
+
+MAIN_ENTRY = ENTRIES_DIR / "main.pyw"
 PYTHONW = PROGRAM_DIR / ".venv" / "Scripts" / "pythonw.exe"
 
 

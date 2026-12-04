@@ -3,8 +3,8 @@
 只写 ``HKCU``，不需要管理员权限，也不碰别人写的动词。两项都挂在
 ``.pdf`` 的 ``SystemFileAssociations`` 下：
 
-- 打开：``"<pythonw>" "<main.pyw>" "%1"``
-- 预处理：``"<pythonw>" "<main.pyw>" --preprocess "%1"``
+- 打开：``"<pythonw>" "<app\\entries\\main.pyw>" "%1"``
+- 预处理：``"<pythonw>" "<app\\entries\\main.pyw>" --preprocess "%1"``
 
 注销就是把对应的动词键删掉。注册状态以注册表为准，不另存一份设置：用户在外面
 删掉菜单项后，设置页应当立刻显示「未注册」。

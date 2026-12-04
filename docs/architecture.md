@@ -28,11 +28,12 @@
 ## 2. 目录结构
 
 ```
-main.pyw                      入口薄壳
-main.bat / setup.bat          启动与装环境
+main.bat / setup.bat          启动与装环境（根目录只有 .bat，没有可双击的 .py/.pyw）
 uv.toml / uv.lock             包索引（阿里云镜像）与锁文件
 
 app/
+├─ entries/                   入口薄壳：塞 sys.path、设任务栏身份、调 main()
+│  └─ main.pyw
 ├─ paths.py                   全部路径的唯一来源
 ├─ errors.py                  异常类型（文案在抛出时本地化）
 ├─ models.py                  Rect / ImageObject / PageInfo / DocumentState
@@ -57,6 +58,7 @@ app/
 │  ├─ undo.py                 命令栈
 │  └─ save.py                 保存 + 保存报告
 ├─ system/                    唯一直接接触 Windows 的地方
+│  ├─ appid.py                任务栏身份（AppUserModelID），进程级唯一
 │  ├─ clipboard.py            剪贴板取图（文件 / PNG / JFIF / DIB）
 │  ├─ asset_server.py         本地资源服务（页面位图 / 图片 / 静态文件）
 │  ├─ opener.py               用系统默认程序打开
@@ -82,7 +84,7 @@ app/
 - 启动时 `paths._reconcile_data_dir()` 只做一件事：有 `data-dir.pending` 就复制到那里并改指针。有文件没复制过去（目标不可用、被占用、只读）就**不动指针、保留标记**，下次启动再试（重试幂等：已存在的文件跳过）；结果写进 `paths.MIGRATION`，由设置页说明原因。
 - 目标落在源目录里面（旧版本把「没补项目代号的指针」规范化后正是这种标记）按「没有变化」收敛：保留当前目录并丢掉标记。留着标记就是每次启动卡在同一条警告上，永远好不了。
 - **指针是权威**：只有「用户选新目录」时才做规范化，不会去改写历史指针——把指针改写成它自己的子目录，永远搬不成。
-- 改完目录由设置页的「立即重启」拉起新进程（`pythonw main.pyw`）。搬迁只发生在启动早期，重开窗口是搬不动的。
+- 改完目录由设置页的「立即重启」拉起新进程（`pythonw app\entries\main.pyw`）。搬迁只发生在启动早期，重开窗口是搬不动的。
 - `bootstrap.prepare()` 建齐数据目录、`pdfs/`、本地目录与日志目录；`browse_pdf` 的起始目录按设置里的 `open_dir` 走，留空或失效时回退到 `pdfs/`，不会停在一个空目录上。
 - 版本号只有 `pyproject.toml` 一处，`app/version.py` 读它。
 - `bootstrap.is_first_run()` 的判据是数据目录里没有 `app.json`；首次运行时网页依次弹语言选择与使用说明。这两步用 `openModal({dismissible: false})` 打开：Esc 与点空白都不关，必须按按钮走完。
@@ -91,7 +93,7 @@ app/
 ## 3. 分层与依赖方向
 
 ```
-        main.pyw
+        entries/main.pyw
             │
             ▼
             ui/web/app.py ──► ui/web/api.py
@@ -222,6 +224,7 @@ app/
 | `core.undo` | 命令栈、宏、dirty 判定 | 不知道命令的业务含义 |
 | `core.save` | redaction + 重插 + 原子落盘 + 校验 | 不决定保存到哪 |
 | `system.asset_server` | 把位图、缩略图、静态文件喂给 WebView2 | 不是业务服务端 |
+| `system.appid` | 给本进程一个唯一的任务栏身份（AppUserModelID） | 不认识界面，失败也不报错 |
 | `ui.web.api` | 每个用户意图一个方法，返回快照；加锁、起任务 | 不拼 HTML |
 | `ui.web.static` | 渲染与交互，状态全部来自快照 | 不维护业务数据 |
 
@@ -230,6 +233,7 @@ app/
 ### 6.1 启动装配
 
 ```
+appid.claim("main")                任务栏身份，必须在任何窗口之前（入口模块顶层）
 bootstrap.ensure_cwd()              cwd 钉在程序目录，只此一次
 bootstrap.prepare()                建目录；把数据目录搬迁的结果交给日志
 logging_setup.setup("main")        默认级别先开文件，崩溃路径也留得下日志
@@ -570,8 +574,8 @@ replace_image(id, path) → 校验能解析成图片 → push ImageReplaced → 
 
 | kind | 动词键 | 命令 |
 |---|---|---|
-| `open` | `PdfImageEditor.Open` | `"<pythonw>" "<main.pyw>" "%1"` |
-| `preprocess` | `PdfImageEditor.Preprocess` | `"<pythonw>" "<main.pyw>" --preprocess "%1"` |
+| `open` | `PdfImageEditor.Open` | `"<pythonw>" "<程序目录>\app\entries\main.pyw" "%1"` |
+| `preprocess` | `PdfImageEditor.Preprocess` | `"<pythonw>" "<程序目录>\app\entries\main.pyw" --preprocess "%1"` |
 
 注册状态**以注册表为准**：设置面板每次打开都问 `shell_menu_status()`，用户在外面删掉
 菜单项后开关会自己回到「关」。切换语言时 `refresh_labels()` 重写已注册项的文案。
@@ -593,6 +597,22 @@ replace_image(id, path) → 校验能解析成图片 → push ImageReplaced → 
 
 前端靠 `pages.length` 变化触发整页 DOM 重建（`render.js` 的 `rebuilt`），加完自动
 滚到最后一页。
+
+### 6.19 任务栏身份（AppUserModelID）
+
+Windows 按 AppUserModelID 分组任务栏按钮。`.venv\Scripts\pythonw.exe` 只是一个
+256 KB 的 venv 重定向器，五个工具里那份文件逐字节相同，真正跑界面的是同一个
+`D:\Program Files\Python311\pythonw.exe`；不设显式身份时，五个程序的窗口会被并成
+一个按钮。
+
+`app/system/appid.py` 的 `claim(entry)` 把身份设成 `SixCoin.PdfImageEditor.<入口>.<pid>`：
+
+- 在入口模块**顶层**调用，早于 `bootstrap`、`logging_setup`、`webview.create_window`
+  以及任何 MessageBox。设置之后本进程再改无效，所以只能调一次。
+- 进程号让每个实例各占一个按钮——本项目允许双开，双开时是两个独立按钮。
+- 带进程号的身份**不能固定到任务栏**（固定的是某一次的进程号）。本项目不需要固定。
+- 失败（系统太旧、接口被裁剪）静默跳过：最坏结果是回到「所有 Python 程序并成一个
+  按钮」的老样子，不影响启动。
 
 ## 7. 前后端契约
 

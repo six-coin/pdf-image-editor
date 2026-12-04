@@ -167,7 +167,7 @@ HKCU\Software\Classes\SystemFileAssociations\.pdf\shell\PdfImageEditor.Open
 HKCU\Software\Classes\SystemFileAssociations\.pdf\shell\PdfImageEditor.Preprocess
 ```
 
-- `command` 的值是 `"<pythonw>" "<main.pyw>" "%1"`；预处理那条多一个 `--preprocess`。
+- `command` 的值是 `"<pythonw>" "<程序目录>\app\entries\main.pyw" "%1"`；预处理那条多一个 `--preprocess`。
 - 只写当前用户，不需要管理员权限；注销只删这两个键，不动 `.pdf` 的其它关联。
 - 菜单文案在注册时按当前界面语言写入，切语言时会重写已注册项。
 - 程序路径变了（换目录、换虚拟环境）时，重新开关一次即可指向新位置。

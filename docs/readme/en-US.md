@@ -67,7 +67,7 @@ The package index is fixed in `uv.toml` at the project root and defaults to the 
 main.bat
 ```
 
-It launches through `pythonw.exe`, so no console window appears. You can call it from any directory: at startup the working directory is pinned to the program folder, and every internal path is derived from the program directory and the system folders rather than from wherever you launched it.
+It launches through `pythonw.exe`, so no console window appears. You can call it from any directory: at startup the working directory is pinned to the program folder, and every internal path is derived from the program directory and the system folders rather than from wherever you launched it. The thin entry shell lives in `app\entries\main.pyw`; **do not double-click it** — that would run it with whatever Python is registered on the system, where the dependencies may not exist.
 
 On the **first run** you pick the interface language (the Windows UI language by default, English when there is no matching locale; pick another option and the dialog switches at once), then read the manual. Both steps must be finished with the button — Esc and clicking outside do nothing. This is the only entry point, so there is no "wrong program" case.
 
@@ -546,9 +546,9 @@ The program folder holds code only; runtime files live in system folders.
 
 ```
 program directory\
-├─ main.bat / main.pyw   entry point
+├─ main.bat              entry point (the only supported way to start)
 ├─ setup.bat             environment setup
-└─ app\                  all code
+└─ app\                  all code (the thin entry shell is app\entries\main.pyw)
 
 %PROGRAMDATA%\six-coin\pdf-image-editor\     data folder (configurable)
 ├─ app.json             settings (language, theme, guide margins, text/highlighter defaults, key bindings)

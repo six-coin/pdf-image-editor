@@ -8,4 +8,4 @@ if not exist ".venv\Scripts\pythonw.exe" (
     exit /b 1
 )
 
-start "" ".venv\Scripts\pythonw.exe" "main.pyw"
+start "" ".venv\Scripts\pythonw.exe" "app\entries\main.pyw"
