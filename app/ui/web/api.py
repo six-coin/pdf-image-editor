@@ -446,10 +446,17 @@ class EditorApi:
                         if single
                         else clamp_rect_to_page(Rect(x, y, w, h), page_w, page_h)
                     )
-                    if rect.w < MIN_SIZE or rect.h < MIN_SIZE:
+                    # MIN_SIZE 是给「缩放」兜底的：切分出来的细条本来就比它薄
+                    # （一张 10pt 高的横条竖着切三份，每份 3.4pt），拿它拦移动
+                    # 等于让这块图卡死——松手就被快照摆回原位。只有尺寸真的变了
+                    # 才拦，并且按容差判断，别被浮点噪声骗过去。
+                    if not _same_size(rect, obj.rect) and (rect.w < MIN_SIZE or rect.h < MIN_SIZE):
+                        logger.warning(
+                            "忽略过小的尺寸：%s 想变成 %.2f×%.2f", obj.id, rect.w, rect.h
+                        )
                         continue
                 updated.rect = rect
-                if updated.page == obj.page and updated.rect == obj.rect:
+                if updated.page == obj.page and _same_rect(updated.rect, obj.rect):
                     # 没有实际变化（比如宽图竖着拖，长边没动）：别塞一条空撤销记录。
                     continue
                 before.append(obj.clone())
@@ -2016,6 +2023,26 @@ def _first_path(result: Any) -> str | None:
     if isinstance(result, (list, tuple)):
         return str(result[0]) if result else None
     return str(result)
+
+
+#: 判断「位置/尺寸没变」的容差（pt）。前端把像素除以缩放比算回 pt，最后几位
+#: 一定带浮点噪声；按精确相等比较会既拦错真实改动、又塞进一堆空撤销记录。
+_RECT_EPSILON = 1e-6
+
+
+def _same_rect(left: Rect, right: Rect) -> bool:
+    """两个矩形是不是同一个（按容差比，见 ``_RECT_EPSILON``）。"""
+    return all(
+        math.isclose(a, b, rel_tol=0.0, abs_tol=_RECT_EPSILON)
+        for a, b in ((left.x, right.x), (left.y, right.y), (left.w, right.w), (left.h, right.h))
+    )
+
+
+def _same_size(left: Rect, right: Rect) -> bool:
+    """宽高是不是没变——移动与缩放靠它区分。"""
+    return math.isclose(left.w, right.w, rel_tol=0.0, abs_tol=_RECT_EPSILON) and math.isclose(
+        left.h, right.h, rel_tol=0.0, abs_tol=_RECT_EPSILON
+    )
 
 
 def _floats(values: Any) -> list[float]:

@@ -171,6 +171,71 @@ def test_split_produces_four_cells(editor, opened):
     assert all(o["id"] != obj["id"] for o in snapshot["objects"])
 
 
+def test_thin_split_piece_can_still_be_moved(editor, tmp_path):
+    """切出来的细条比 MIN_SIZE 还薄，但它必须还能移动。
+
+    回归：``commit_transform`` 把 MIN_SIZE 也套在**纯移动**上。一张 10pt 高的横条
+    竖着切三份，每份只有 3.4pt，拖动时后端把这次移动当「尺寸过小」丢掉、回一份旧
+    快照，前端按旧坐标重排——表现就是「一松手图就弹回原位」。
+    """
+    instance, _server = editor
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    pix = pymupdf.Pixmap(pymupdf.csRGB, 400, 20, bytes((0, 128, 0)) * (400 * 20), False)
+    page.insert_image(pymupdf.Rect(100, 100, 300, 110), pixmap=pix)
+    path = tmp_path / "thin.pdf"
+    doc.save(str(path))
+    doc.close()
+
+    started = instance.open_path(str(path), force=True)
+    assert started["ok"] is True
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        if instance.poll_task(started["task"]).get("state") != "running":
+            break
+        time.sleep(0.02)
+    assert instance.load_page(0, 96)["ok"] is True
+
+    original = _objects(instance)[0]
+    snapshot = instance.split_object(original["id"], [], [1 / 3, 2 / 3])
+    pieces = sorted((o for o in snapshot["objects"] if o["kind"] == "image"), key=lambda o: o["y"])
+    assert len(pieces) == 3
+    third = pieces[2]
+    assert third["h"] < 4  # 前提：这一块确实比 MIN_SIZE 薄
+
+    instance.delete_objects([pieces[1]["id"]])
+    moved = instance.commit_transform(
+        [
+            {
+                "id": third["id"],
+                "page": 0,
+                "x": third["x"] + 40,
+                "y": third["y"] - 25,
+                "w": third["w"],
+                "h": third["h"],
+            }
+        ],
+        [third["id"]],
+    )
+    after = [o for o in moved["objects"] if o["id"] == third["id"]][0]
+    assert after["x"] == pytest.approx(third["x"] + 40)
+    assert after["y"] == pytest.approx(third["y"] - 25)
+
+
+def test_resize_below_min_size_is_still_rejected(editor, opened):
+    """尺寸真被改小时仍然要拦：MIN_SIZE 只是不该管「纯移动」。"""
+    instance, _server = editor
+    opened()
+    obj = _objects(instance)[0]
+    snapshot = instance.commit_transform(
+        [{"id": obj["id"], "page": 0, "x": obj["x"], "y": obj["y"], "w": 1, "h": 1}],
+        [obj["id"]],
+    )
+    after = [o for o in snapshot["objects"] if o["id"] == obj["id"]][0]
+    assert after["w"] == pytest.approx(obj["w"])
+    assert after["h"] == pytest.approx(obj["h"])
+
+
 def test_keep_cell_is_explicit(editor, opened):
     instance, _server = editor
     opened()

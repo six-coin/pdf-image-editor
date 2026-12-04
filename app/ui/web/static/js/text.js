@@ -181,10 +181,15 @@ function runSpan(text, font) {
 function caretToEnd(editor) {
   const range = document.createRange();
   const last = editor.lastChild;
-  // 末尾哨兵只是为了撑出空行，光标应该停在哨兵前面，而不是后面。
-  // 停在后面时再按回车，换行会插到哨兵之后，哨兵就跑到文档中间去了。
   if (last && last.nodeType === 1 && last.dataset && last.dataset.eol === '1') {
-    range.setStartBefore(last);
+    // 末尾是换行时，光标停在哨兵前面会被画到上一行的行尾；停到零宽落点后面
+    // 才落在新起的空行上。与 insertPlainText 用的是同一个落点。
+    if (editorText(editor).endsWith('\n')) {
+      const marker = eolMarker(editor);
+      range.setStart(marker, marker.nodeValue.length);
+    } else {
+      range.setStartBefore(last);
+    }
     range.collapse(true);
   } else {
     range.selectNodeContents(editor);
@@ -300,6 +305,27 @@ function syncEditorHeight() {
   placeBar();
 }
 
+/**
+ * 末尾空行的落点。
+ *
+ * 哨兵把空行撑起来了，但光标停在哨兵**前面**时，浏览器会把它画在上一行的行尾
+ * ——「末尾的换行」本身不是一个能停光标的位置。在换行与哨兵之间放一个零宽字符，
+ * 光标停到它后面，就稳稳落在新起的空行上；提交时 collectRuns 会把它剔掉。
+ */
+function eolMarker(editor) {
+  const last = editor.lastChild;
+  const sentinel =
+    last && last.nodeType === 1 && last.dataset && last.dataset.eol === '1' ? last : null;
+  const previous = sentinel ? sentinel.previousSibling : editor.lastChild;
+  if (previous && previous.nodeType === 3 && previous.nodeValue.endsWith(ZWSP)) {
+    return previous;
+  }
+  const marker = document.createTextNode(ZWSP);
+  if (sentinel) editor.insertBefore(marker, sentinel);
+  else editor.appendChild(marker);
+  return marker;
+}
+
 /** 文字以换行结尾时，在末尾放一个零宽哨兵，让最后的空行真的占一行。 */
 function ensureEolLine() {
   // 输入法组字期间不要动 DOM：在候选词旁边插节点会把组字打断。
@@ -329,6 +355,7 @@ function ensureEolLine() {
       sentinels.forEach((node) => {
         if (node !== last) node.remove();
       });
+      eolMarker(editor);
       return;
     }
     sentinels.forEach((node) => node.remove());
@@ -340,6 +367,7 @@ function ensureEolLine() {
     span.contentEditable = 'false';
     span.style.height = editor.style.lineHeight || '1lh';
     editor.appendChild(span);
+    eolMarker(editor);
     return;
   }
   if (!sentinels.length) return;
@@ -481,6 +509,17 @@ function editorRange() {
   return again && again.rangeCount ? again.getRangeAt(0) : null;
 }
 
+/** 光标之后还有没有内容。零宽占位不算，不然连着敲两次回车就认错了。 */
+function textAfterCaret(range) {
+  if (!editing) return '';
+  const tail = document.createRange();
+  tail.selectNodeContents(editing.editor);
+  tail.setStart(range.startContainer, range.startOffset);
+  return collectRuns(tail.cloneContents(), editing.baseFont)
+    .map(([text]) => text)
+    .join('');
+}
+
 function insertPlainText(text) {
   if (!text) return;
   const range = editorRange();
@@ -490,9 +529,19 @@ function insertPlainText(text) {
   range.insertNode(node);
   range.setStartAfter(node);
   range.collapse(true);
+  let caret = range;
+  // 末尾的换行自己不长行盒：后面什么都没有时，光标会被画在上一行的行尾，
+  // 看上去就是「字换行了、光标没跟下来」。补一个零宽落点，把光标放进它后面，
+  // 就落在新起的空行上。提交时 collectRuns 会把它剔掉，不进正文。
+  if (text.endsWith('\n') && !textAfterCaret(range)) {
+    const marker = eolMarker(editing.editor);
+    caret = document.createRange();
+    caret.setStart(marker, marker.nodeValue.length);
+    caret.collapse(true);
+  }
   const selection = window.getSelection();
   selection.removeAllRanges();
-  selection.addRange(range);
+  selection.addRange(caret);
   scheduleEditorHeight();
 }
 
