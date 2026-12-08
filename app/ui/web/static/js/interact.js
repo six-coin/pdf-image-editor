@@ -5,6 +5,7 @@
    节点换掉，表现就是"元素突然被拉回原位"。 */
 
 import { call, T, toast } from './bridge.js';
+import { settleZoom } from './canvas.js';
 import {
   apply,
   applySelection,
@@ -18,7 +19,7 @@ import { pxPerPt, state } from './state.js';
 import { scheduleRefresh } from './sync.js';
 import { isSplitActive } from './split.js';
 import { createBand } from './highlight.js';
-import { hideSnap, showSnap, snapOffset, snapResize } from './guides.js';
+import { hideSnap, showSnap, snapBand, snapOffset, snapResize } from './guides.js';
 import { MODE_HIGHLIGHT, MODE_SELECT, MODE_TEXT, currentMode, setMode } from './modes.js';
 import { beginEdit, createTextAt, isEditing } from './text.js';
 
@@ -297,6 +298,8 @@ export function bindInteract() {
 
 function onDoubleClick(event) {
   if (!state.data || state.view.busy || isSplitActive()) return;
+  // 缩放预览还没落地时，元素的位置与尺寸还是旧比例的：先落地再算坐标。
+  settleZoom();
   const node = event.target.closest('.obj');
   if (!node) return;
   const obj = state.data.objects.find((item) => item.id === node.dataset.id);
@@ -314,6 +317,9 @@ function onDown(event) {
   if (state.view.busy || isSplitActive()) return;
   // 正在编辑的文本框自己处理指针（放光标、拖选区），不能当成手势。
   if (isEditing() && event.target.closest('.text-editor')) return;
+  // 缩放预览还没落地时，页面与对象还是旧比例的：坐标换算会算错。按下去就
+  // 立刻落地（相当于「手一碰画布，画面马上变清晰」）。
+  settleZoom();
 
   if (event.button === 1 || (event.button === 0 && spaceHeld)) {
     event.preventDefault();
@@ -428,8 +434,10 @@ function moveBand(event) {
   if (!info) return;
   const k = pxPerPt();
   const x = Math.min(Math.max(point.x, 0), info.w);
-  const left = Math.min(gesture.origin.x, x);
-  const width = Math.abs(x - gesture.origin.x);
+  // 两端各贴一次竖直对齐线：贴上了就按线走，宽度随之变化。
+  const snapped = snapBand(gesture.origin.x, x, info);
+  const left = Math.min(Math.max(snapped.left, 0), info.w);
+  const width = Math.min(snapped.width, info.w - left);
   const height = gesture.height;
   gesture.left = left;
   gesture.width = width;
@@ -439,6 +447,9 @@ function moveBand(event) {
   gesture.el.style.height = `${height * k}px`;
   gesture.el.style.background =
     (((state.data.palette || {}).highlight || [])[0] || {}).hex || '#FFF066';
+
+  if (snapped.mark === null) hideSnap();
+  else showSnap(gesture.page, { vertical: snapped.mark, horizontal: null });
 }
 
 function capture(event) {

@@ -130,6 +130,8 @@ If opening fails you get a reason (corrupt file, encrypted, bad page count); the
 
 The zoom range is 10%–800%. Zooming only changes the on-screen page size; bitmaps are fetched in **steps**, so a new image is requested only when the ratio crosses a step boundary — continuous zooming in between does not re-transfer anything.
 
+**Zooming happens in two beats**: the wheel immediately scales the picture to the new ratio using the pixels already on screen (so it looks slightly soft for a moment), and about 0.1 s after you stop, the layout is redone at the new ratio and the bitmap for that step is fetched — the page sharpens. This is the same feel as `Ctrl`+wheel in a browser, and it keeps large documents from stuttering once per wheel tick. Touching the canvas while a zoom is still settling applies it right away before handling the gesture.
+
 ### Pan
 
 Hold `Space` and drag, or drag with the middle mouse button. Release `Space` to return to selection mode.
@@ -277,6 +279,8 @@ The result is a new image and can be undone with `Ctrl+Z`. If no table lines are
 
 One continuous drag is one entry; structural changes such as splitting and pasting are also one entry, reverted as a whole.
 
+**While editing a text box**, `Ctrl+Z` undoes the edit inside the box (typing, paste and newline are separate steps) and never steps past the point where editing began. To undo a document-level action, leave the box with `Esc` first.
+
 ## 8. Splitting
 
 Select **one** image, press `E` or click "Split" in the inspector. With several images selected split mode refuses to start — a cut belongs to exactly one image, and the message says so. Text boxes and highlights have no cells, so pressing `E` with one of those selected does nothing at all.
@@ -305,6 +309,8 @@ Settings can hold a **default text for new text boxes**: every new box is prefil
 
 - **Click** to select (and drag); **double-click** to edit — the caret is already in the box, and the left rail switches to the Text tool automatically.
 - `Enter` starts a new line; `Ctrl+Enter` ends editing right away. With the caret on the trailing empty line, `Backspace` removes that line.
+- `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo **this editing session**: a burst of typing counts as one step, while a paste, a newline and a cut each count as one. So `Ctrl+Z` right after pasting removes that paste instead of stepping past it — undoing earlier document edits is the job of the document-level undo, available after you leave the box with `Esc`.
+- `Ctrl+C` / `Ctrl+X` copy or cut the selection as clean plain text: no zero-width padding, no styling. Windows clipboard history (`Win+V`) records it. With the whole box selected (not editing), `Ctrl+C` copies the box's text.
 - `Esc` ends editing, **switches to the Select tool and selects the box** — it is ready to drag or nudge with the arrow keys, no extra click needed.
 - **Clicking outside** ends editing and deselects the box; it does not create a new text box in the empty space.
 - While editing, the box grows or shrinks with its content; a trailing Enter also counts as a line, and that empty line is visible while editing, matching the saved height.
@@ -327,6 +333,8 @@ The toolbar is pinned to the top-left of the box and appears as soon as it is se
 | Color | Blue (default) / red / green / black; the first three come from Edge's annotation palette |
 
 **Mixed fonts are allowed**: select part of the text and pick a font — only that run changes. One box can hold a SimSun paragraph followed by a FangSong one. The font name on the toolbar follows the run under the caret instead of sticking to the first run.
+
+When the selection contains several fonts, picking the font **already shown** in the dropdown still applies it — select all and pick "Microsoft YaHei" and the stray Times characters are converted back too.
 
 **Font changes follow glyph coverage**: select all and pick Times New Roman and only characters Times actually has glyphs for (Latin, digits, common symbols) switch; Chinese characters, fullwidth punctuation and anything else without a glyph keep their previous font instead of being silently replaced by a fallback.
 
@@ -363,6 +371,7 @@ Switch the left rail to Highlighter (the marker icon). The cursor turns into a d
 
 - Horizontal only — no freehand strokes;
 - The band is created on release; while dragging you only see a preview, and a drag shorter than 4 pt is discarded;
+- **Both ends snap to vertical alignment lines**: the start end sticks to the line it lands on, the moving end sticks to the line it reaches — snapping both puts the band exactly between two lines. A green guide shows while snapped;
 - Always yellow `#FFF066`, matching Edge; 15 px tall by default, and the height is configurable in Settings (integer px);
 - Yellow is the only colour — there is no colour palette.
 

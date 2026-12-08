@@ -189,6 +189,30 @@ export function snapOffset(bounds, info) {
   };
 }
 
+/**
+ * 画荧光带时的竖直吸附。
+ *
+ * 荧光带是横着拖出来的：一端是落笔点，另一端跟着指针。两端各自去贴竖直对齐
+ * 线——起点贴上了，带子从那条线开始；当前边贴上了，带子到那条线结束。两端
+ * 都贴上就是「正好夹在两条线之间」，这是最常用的一种对齐。
+ *
+ * 返回吸附后的左边界、宽度，以及该画哪条提示线（`null` 表示没吸中）。
+ */
+export function snapBand(origin, current, info) {
+  const lines = alignLines(info).vertical;
+  const threshold = SNAP_PX / pxPerPt();
+  const start = nearest(origin, lines, threshold);
+  const end = nearest(current, lines, threshold);
+  const from = start ? start.line : origin;
+  const to = end ? end.line : current;
+  return {
+    left: Math.min(from, to),
+    width: Math.abs(to - from),
+    // 优先提示正在动的那条边；只有起点吸中时才提示起点。
+    mark: end ? end.line : start ? start.line : null,
+  };
+}
+
 /* ---------- 吸附时的绿色提示线 ---------- */
 
 let layer = null;

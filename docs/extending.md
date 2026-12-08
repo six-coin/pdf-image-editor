@@ -205,7 +205,7 @@ body.appendChild(
 | `css/tokens.css` | 颜色、圆角、缓动；深色只在 `[data-theme="dark"]` 里覆盖变量 |
 | `css/base.css` | 重置、字体、通用组件（按钮、输入框、弹窗、开关） |
 | `css/app.css` | 应用壳、顶栏、画布、属性栏、分割条 |
-| `js/*.js` | 每个文件一件事，见 architecture.md 第 8 节。文本框在 `text.js`、荧光笔在 `highlight.js`、左栏模式在 `modes.js` |
+| `js/*.js` | 每个文件一件事，见 architecture.md 第 8 节。文本框的渲染与工具栏在 `text.js`、编辑层（模型与撤销）在 `textedit.js`、荧光笔在 `highlight.js`、左栏模式在 `modes.js` |
 
 约定：
 

@@ -1357,14 +1357,25 @@ select option {
   outline: 1px solid var(--obj-outline);
 }
 
-/* 编辑态：同一个盒子换成可编辑层，宽度不变，靠 CSS 自己换行。 */
+/* 编辑态：同一个盒子换成可编辑层，宽度不变，靠 CSS 自己换行。
+   层里只有「若干 span + 段间 <wbr> + 可能一个尾部零宽占位」：换行是文本里的
+   \n（pre-wrap 负责画），占位符负责撑出末尾空行的行盒。所以不需要任何块级元素
+   或 <br>。
+
+   断行规则必须和后端 textlayout 同构：
+   - `overflow-wrap: break-word`（不是 anywhere）：一个词放不下当前行时先整个
+     挪到下一行，只有它比整行还宽才逐字硬断——这正是后端 _hard_split 的规则；
+   - 段与段之间插 <wbr>：后端把每个字体段当成独立的 token，段边界是可断点，
+     浏览器默认不会在 inline 边界断词，插一个 <wbr> 才和后端一致。 */
 .text-editor {
   position: absolute;
   inset: 0;
+  margin: 0;
+  padding: 0;
   outline: none;
   white-space: pre-wrap;
-  word-break: break-word;
-  overflow-wrap: anywhere;
+  word-break: normal;
+  overflow-wrap: break-word;
   /* 关掉字距调整与连字：后端按「纯 advance 累加」换行，两边必须同构。 */
   font-kerning: none;
   font-variant-ligatures: none;
@@ -1374,15 +1385,10 @@ select option {
   -webkit-user-select: text;
 }
 
-/* 末尾空行的撑高元素：空、不可编辑、零宽。高度由 JS 按当前行高写进
-   style；vertical-align:top 避免它把行盒再往下撑出一截。 */
-.text-eol {
-  display: inline-block;
-  width: 0;
-  vertical-align: top;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
+.text-editor span {
+  /* 混排字体只改字体本身：字距、行高一律继承编辑层，否则与后端排版分叉。 */
+  letter-spacing: normal;
+  line-height: inherit;
 }
 
 .obj.text-box.editing {

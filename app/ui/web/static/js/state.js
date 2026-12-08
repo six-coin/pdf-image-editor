@@ -11,6 +11,9 @@ export const state = {
   generation: -1,
   view: {
     zoom: 1,
+    // 预览中的缩放：连续缩放时先用 transform 把画面放大/缩小（用屏幕上已有的
+    // 像素，糊一点但立刻到位），停下来再把排版和高清位图补上。null 表示没有预览。
+    zoomPreview: null,
     dpr: window.devicePixelRatio || 1,
     dpi: 96,
     theme: 'light',

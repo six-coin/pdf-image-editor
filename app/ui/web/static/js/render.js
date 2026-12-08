@@ -6,7 +6,7 @@ import { bandNode } from './highlight.js';
 import { accelFor, setBindings } from './keymap.js';
 import { paintRange } from './range.js';
 import { objectsOf, pxPerPt, state } from './state.js';
-import { textNode, updateTextMetrics } from './text.js';
+import { editingHeight, editingId, textNode, updateTextMetrics } from './text.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -228,7 +228,10 @@ export function renderZoom() {
   if (!input) return;
   // 正在输入时不要覆盖用户敲的内容
   if (document.activeElement === input) return;
-  input.value = `${Math.round(state.view.zoom * 100)}%`;
+  // 缩放预览期间显示的是屏幕上的比例，不是已排版的比例——否则滚轮还在滚，
+  // 输入框里的数字要等落地才跟得上。
+  const zoom = state.view.zoomPreview ?? state.view.zoom;
+  input.value = `${Math.round(zoom * 100)}%`;
 }
 
 /* ---------- 语言切换后的动态文案 ---------- */
@@ -528,10 +531,13 @@ function renderInspector() {
   }
 
   if (obj.kind === 'text' || obj.kind === 'highlight') {
+    // 编辑中的文本框高度是实时长的，快照里的 h 还停在提交前，别拿它显示。
+    const live = editingId() === obj.id ? editingHeight() : null;
+    const height = live === null ? obj.h : live;
     const rows = [
       [T('inspector.page'), String(obj.page + 1)],
       [T('inspector.position'), `${obj.x.toFixed(1)}, ${obj.y.toFixed(1)}`],
-      [T('inspector.size'), `${obj.w.toFixed(1)} × ${obj.h.toFixed(1)}`],
+      [T('inspector.size'), `${obj.w.toFixed(1)} × ${height.toFixed(1)}`],
     ];
     const table = document.createElement('dl');
     table.className = 'kv';

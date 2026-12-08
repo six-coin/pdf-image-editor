@@ -138,35 +138,240 @@ function reloadVisible() {
 
 /* ---------- 缩放 ---------- */
 
+// 缩放分两步走，和 Edge 里按住 Ctrl 滚轮的手感一致：
+//
+//   1. 立刻用一个 transform 把画面按目标比例放大/缩小。这一步只动合成层，
+//      不重排布局、不重画画布、不换位图——所以屏幕上马上就是「用现有像素
+//      放大」的样子，糊一点但跟手。
+//   2. 停手 SETTLE_MS 之后再把真正的事情做掉：按新比例排版、重新量字号、
+//      按新 DPI 取高清位图。这时画面会「变清晰」。
+//
+// 一步到位（旧做法）的问题是每一格滚轮都要重排整篇文档：页面尺寸、覆盖层
+// 画布、参考线画布、每个对象的 px 全要重算，页数一多就卡成 PPT。
+
+const SETTLE_MS = 120;
+
+// 待落地的缩放：{ zoom, ax, ay, page, pxPt, pyPt }。ax/ay 是视口内的锚点，
+// page/pxPt/pyPt 是锚点落在哪一页、在那一页里的位置（pt）。
+let pendingZoom = null;
+let settleTimer = 0;
+// 屏幕上实际显示的比例。预览期间它与 state.view.zoom（已排版的比例）不同。
+let visualZoom = 1;
+// 预览当前施加的位移（transform 的 translate 部分），下一格要按增量算。
+let previewShift = { x: 0, y: 0 };
+
+function pagesBox() {
+  return document.getElementById('pages');
+}
+
+/** #pages 的几何：内边距、页间距、视口宽度、最宽的那一页。一次预览读一次就够。 */
+function layoutMetrics() {
+  const pages = pagesBox();
+  const box = viewport();
+  if (!pages || !box) return null;
+  const style = getComputedStyle(pages);
+  const list = (state.data && state.data.pages) || [];
+  return {
+    padX: parseFloat(style.paddingLeft) || 0,
+    padY: parseFloat(style.paddingTop) || 0,
+    gap: parseFloat(style.rowGap) || 0,
+    width: box.clientWidth,
+    widest: list.length ? Math.max(...list.map((page) => page.w)) : 0,
+  };
+}
+
+/**
+ * 某一页在「未变换」的内容坐标里的位置（CSS px）。
+ *
+ * 页比视口窄时，`.page` 的 `margin-inline: auto` 会把它居中；页间距、内边距
+ * 也都是固定像素。这三样都**不跟着缩放走**，所以预览只做 `scale()` 的话，页会
+ * 朝着 #pages 的左上角缩过去，落地时才跳回中间。这里把「按新比例排版后页在哪」
+ * 直接算出来，预览阶段就摆到位。
+ */
+function pageFrame(index, zoom, metrics) {
+  const pages = state.data && state.data.pages;
+  if (!pages || !pages[index] || !metrics) return null;
+  const k = zoom * BASE_PX_PER_PT;
+  const info = pages[index];
+  const content = Math.max(metrics.width - metrics.padX * 2, metrics.widest * k);
+  let top = metrics.padY;
+  for (let i = 0; i < index; i += 1) top += pages[i].h * k + metrics.gap;
+  return { left: metrics.padX + Math.max(0, (content - info.w * k) / 2), top };
+}
+
+/** 指针压在哪一页上（都不在页内就取竖直距离最近的那页）。坐标一律是视口内 px。 */
+function pageNear(clientX, clientY, metrics, shown) {
+  const pages = state.data && state.data.pages;
+  const box = pagesBox();
+  if (!pages || !pages.length || !box || !metrics) return null;
+  // 用 #pages 的 rect 当原点：它已经含了滚动量与预览的 translate。
+  const origin = box.getBoundingClientRect();
+  const k = state.view.zoom * BASE_PX_PER_PT;
+  // 内容宽度与页无关，算一次就够；页顶从上往下累加，别每页重算一遍。
+  const content = Math.max(metrics.width - metrics.padX * 2, metrics.widest * k);
+  let top = metrics.padY;
+  let best = null;
+  let bestDistance = Infinity;
+
+  for (const info of pages) {
+    const width = info.w * k * shown;
+    const height = info.h * k * shown;
+    const left = origin.left + (metrics.padX + Math.max(0, (content - info.w * k) / 2)) * shown;
+    const screenTop = origin.top + top * shown;
+    top += info.h * k + metrics.gap;
+    if (clientX >= left && clientX <= left + width && clientY >= screenTop && clientY <= screenTop + height) {
+      return { index: info.index, left, top: screenTop };
+    }
+    const distance = Math.min(
+      Math.abs(clientY - screenTop),
+      Math.abs(clientY - (screenTop + height))
+    );
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = { index: info.index, left, top: screenTop };
+    }
+  }
+  return best;
+}
+
+/**
+ * 立刻把画面缩到 `next`。
+ *
+ * 两件事一起做：
+ *
+ * 1. **页框到位**：把「按新比例排版后这一页会在哪」算出来，用一个 translate 抵消
+ *    居中、内边距、页间距这些不随缩放走的偏移。这样预览里的页和落地后的页在同一个
+ *    位置，不会先往左上跑再跳回中间。
+ * 2. **锚点不动**：光标下那一点尽量留在原地（按增量算，连滚多格也准）。页比视口窄
+ *    时滚动条本来就动不了，这一项自然不起作用——那正是第 1 条兜住的场景。
+ */
+function previewZoom(next, ax, ay) {
+  const pages = pagesBox();
+  const box = viewport();
+  if (!pages || !box) return null;
+
+  const rect = box.getBoundingClientRect();
+  const metrics = layoutMetrics();
+  const shown = state.view.zoom ? visualZoom / state.view.zoom : 1;
+  const scale = state.view.zoom ? next / state.view.zoom : 1;
+  const clientX = rect.left + ax;
+  const clientY = rect.top + ay;
+  const k1 = state.view.zoom * BASE_PX_PER_PT;
+
+  const near = metrics && state.data ? pageNear(clientX, clientY, metrics, shown) : null;
+  const from = near ? pageFrame(near.index, state.view.zoom, metrics) : null;
+  const to = near ? pageFrame(near.index, next, metrics) : null;
+  const tx = from && to ? to.left - from.left * scale : 0;
+  const ty = from && to ? to.top - from.top * scale : 0;
+
+  pages.style.transformOrigin = '0 0';
+  pages.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+
+  let page = null;
+  let pxPt = 0;
+  let pyPt = 0;
+  if (near && from) {
+    // 锚点在这一页里的位置（pt），落地时按它反算滚动位置
+    pxPt = (clientX - near.left) / (k1 * shown);
+    pyPt = (clientY - near.top) / (k1 * shown);
+    // 锚点在内容坐标里的位置：滚动增量要按它算，translate 的增量也算进去
+    const localX = from.left + pxPt * k1;
+    const localY = from.top + pyPt * k1;
+    box.scrollLeft += localX * (scale - shown) + (tx - previewShift.x);
+    box.scrollTop += localY * (scale - shown) + (ty - previewShift.y);
+    page = near.index;
+  }
+
+  previewShift = { x: tx, y: ty };
+  visualZoom = next;
+  state.view.zoomPreview = next;
+  renderZoom();
+  return { page, pxPt, pyPt };
+}
+
+/**
+ * 把预览中的缩放真正落地：按新比例重排、重取位图。
+ *
+ * 排版必须用 `state.view.zoom`，而不是屏幕上的比例——预览期间 DOM 还是按
+ * 旧比例排的，快照落地时调用的 `layoutPages()` 也照旧比例算，两边才对得上。
+ *
+ * 滚动位置按「落地后这一页的实际位置」反算：把锚点在这一页里的位置换算成新的
+ * 像素坐标，再看它离光标差多少就滚多少。居中、内边距、页间距这些不随缩放走的
+ * 偏移都由排版自己算好，不需要另写一套公式，也不会和 CSS 走岔。
+ */
+export function settleZoom() {
+  if (settleTimer) {
+    window.clearTimeout(settleTimer);
+    settleTimer = 0;
+  }
+  const pending = pendingZoom;
+  if (!pending) return;
+  pendingZoom = null;
+
+  const pages = pagesBox();
+  const box = viewport();
+  if (pages) {
+    pages.style.transform = '';
+    pages.style.transformOrigin = '';
+  }
+  previewShift = { x: 0, y: 0 };
+  visualZoom = pending.zoom;
+  state.view.zoomPreview = null;
+  state.view.zoom = pending.zoom;
+  state.view.dpi = dpiForZoom(pending.zoom);
+
+  layoutPages();
+  renderZoom();
+
+  if (pending.page !== null) {
+    const el = pageEl(pending.page);
+    if (el) {
+      const k = pending.zoom * BASE_PX_PER_PT;
+      const rect = el.getBoundingClientRect();
+      const boxRect = box.getBoundingClientRect();
+      // 锚点现在跑到哪儿了，和光标差多少就滚多少
+      box.scrollLeft += rect.left + pending.pxPt * k - (boxRect.left + pending.ax);
+      box.scrollTop += rect.top + pending.pyPt * k - (boxRect.top + pending.ay);
+    }
+  }
+  reloadVisible();
+}
+
 export function setZoom(zoom, anchor = null, force = false) {
   const next = clampZoom(zoom);
   const dpiChanged = dpiForZoom(next) !== state.view.dpi;
-  if (next === state.view.zoom && !force && !dpiChanged) return;
+  // 没有预览在跑时，「比例没变、档位也没变」就是空操作。
+  if (next === state.view.zoom && !force && !dpiChanged && !pendingZoom) return;
 
   const box = viewport();
   const rect = box.getBoundingClientRect();
   const ax = anchor ? anchor.x : rect.width / 2;
   const ay = anchor ? anchor.y : rect.height / 2;
-  const before = state.view.zoom * BASE_PX_PER_PT;
-  const sceneX = (box.scrollLeft + ax) / before;
-  const sceneY = (box.scrollTop + ay) / before;
-
-  state.view.zoom = next;
-  state.view.dpi = dpiForZoom(next);
   state.view.fitWidth = false;
 
-  layoutPages();
-  renderZoom();
-
-  const after = next * BASE_PX_PER_PT;
-  box.scrollLeft = sceneX * after - ax;
-  box.scrollTop = sceneY * after - ay;
-
-  if (dpiChanged) reloadVisible();
+  const point = previewZoom(next, ax, ay);
+  pendingZoom = {
+    zoom: next,
+    ax,
+    ay,
+    page: point ? point.page : null,
+    pxPt: point ? point.pxPt : 0,
+    pyPt: point ? point.pyPt : 0,
+  };
+  if (settleTimer) window.clearTimeout(settleTimer);
+  settleTimer = window.setTimeout(settleZoom, SETTLE_MS);
 }
 
+/**
+ * 相对当前**看得见的**比例缩放。
+ *
+ * 必须用预览中的比例，不能用 `state.view.zoom`（那是已排版的比例）：预览期间
+ * 它还没更新，连滚两格滚轮会算出同一个目标值，第二格就白滚了——手感上就是
+ * 「缩放一下卡住一百多毫秒」。
+ */
 export function zoomBy(factor, anchor = null) {
-  setZoom(state.view.zoom * factor, anchor);
+  const current = state.view.zoomPreview ?? state.view.zoom;
+  setZoom(current * factor, anchor);
 }
 
 /**
@@ -186,6 +391,9 @@ export function fitWidth(resetScroll = false) {
   const zoom = clampZoom(available / (widest * BASE_PX_PER_PT));
   // setZoom 会把 fitWidth 清掉（它代表「用户手动缩放过」），所以缩完再置位。
   setZoom(zoom, null, true);
+  // 这是离散动作，直接落地：否则下面的 scrollTop 会被「缩放落地时按锚点恢复
+  // 滚动位置」覆盖掉，点一下适合宽度又回到原来那一页。
+  settleZoom();
   state.view.fitWidth = true;
   if (resetScroll === true) box.scrollTop = 0;
 }

@@ -1,12 +1,15 @@
 /* 文本框：渲染、编辑、浮动工具栏。
-
-   屏幕上的位置与 PDF 里的位置来自同一份排版数据——后端算出「第几行、基线在
-   哪儿、每个字段从哪个 x 开始」，这里只负责照着画。所以不存在「屏幕换行、
-   PDF 不换行」的偏差。
-
-   工具栏钉在文本框左上角：选中就出现。编辑时改的是选区与整框样式，未编辑时
-   改的是整框样式。编辑态换成 contenteditable，让浏览器自己排；提交时把 DOM
-   重新序列化成若干「文字 + 字体」的段，交回后端。 */
+ *
+ * 屏幕上的位置与 PDF 里的位置来自同一份排版数据——后端算出「第几行、基线在
+ * 哪儿、每个字段从哪个 x 开始」，这里只负责照着画。所以不存在「屏幕换行、
+ * PDF 不换行」的偏差。
+ *
+ * 工具栏钉在文本框左上角：选中就出现。编辑时改的是选区与整框样式，未编辑时
+ * 改的是整框样式。
+ *
+ * 编辑层本身在 `textedit.js`：那边是「模型 → DOM」的单向投影，换行、粘贴、
+ * 撤销都在模型上做。这里只负责开/关编辑层、把结果交回后端、以及工具栏。
+ */
 
 import { call, T } from './bridge.js';
 import { selectBox } from './controls.js';
@@ -14,48 +17,14 @@ import { mountFloat, placeFloat } from './floatbar.js';
 import { MODE_SELECT, setMode } from './modes.js';
 import { apply, applySelection, objectEl, pageEl, updateLiveTextSize } from './render.js';
 import { pxPerPt, state } from './state.js';
+import { createEditor } from './textedit.js';
 
-const ZWSP = '\u200b';
 const MIN_SIZE = 6;
 const MAX_SIZE = 200;
 const MIN_LINE_HEIGHT = 0.8;
 const MAX_LINE_HEIGHT = 3;
 
-// contenteditable 里的块级元素：粘贴、拖放带进来的 <div> / <p> 会把换行藏在
-// 元素边界上，textContent 里看不到。序列化和高度测量都必须把它们当换行。
-const BLOCK_TAGS = new Set([
-  'ADDRESS',
-  'ARTICLE',
-  'ASIDE',
-  'BLOCKQUOTE',
-  'DD',
-  'DIV',
-  'DL',
-  'DT',
-  'FIGCAPTION',
-  'FIGURE',
-  'FOOTER',
-  'FORM',
-  'H1',
-  'H2',
-  'H3',
-  'H4',
-  'H5',
-  'H6',
-  'HEADER',
-  'LI',
-  'MAIN',
-  'NAV',
-  'OL',
-  'P',
-  'PRE',
-  'SECTION',
-  'TABLE',
-  'TR',
-  'UL',
-]);
-
-let editing = null;
+let editing = null; // { id, obj, node, editor, page, style }
 let bar = null; // { el, id, live, target }
 // 「当前默认值」：上一个编辑过的文本框的样式。打开新文档时清空，用户看不见。
 let currentDefault = null;
@@ -170,35 +139,17 @@ export function editingId() {
   return editing ? editing.id : null;
 }
 
-function runSpan(text, font) {
-  const span = document.createElement('span');
-  span.dataset.font = font;
-  span.textContent = text;
-  span.style.fontFamily = cssFont(font);
-  return span;
+/** 编辑中的实时高度（pt）。属性栏的尺寸一行用它，别停在提交前的旧值上。 */
+export function editingHeight() {
+  return editing ? editing.height : null;
 }
 
-function caretToEnd(editor) {
-  const range = document.createRange();
-  const last = editor.lastChild;
-  if (last && last.nodeType === 1 && last.dataset && last.dataset.eol === '1') {
-    // 末尾是换行时，光标停在哨兵前面会被画到上一行的行尾；停到零宽落点后面
-    // 才落在新起的空行上。与 insertPlainText 用的是同一个落点。
-    if (editorText(editor).endsWith('\n')) {
-      const marker = eolMarker(editor);
-      range.setStart(marker, marker.nodeValue.length);
-    } else {
-      range.setStartBefore(last);
-    }
-    range.collapse(true);
-  } else {
-    range.selectNodeContents(editor);
-    range.collapse(false);
-  }
-  const selection = window.getSelection();
-  if (!selection) return;
-  selection.removeAllRanges();
-  selection.addRange(range);
+/** 编辑层高度变了：同步属性栏的尺寸，并让工具栏跟着走。 */
+function onEditorHeight(id, heightPt) {
+  if (!editing || editing.id !== id) return;
+  editing.height = heightPt;
+  updateLiveTextSize(id, editing.obj.w, heightPt);
+  placeBar();
 }
 
 export async function beginEdit(obj) {
@@ -209,23 +160,13 @@ export async function beginEdit(obj) {
 
   const node = objectEl(obj.id);
   if (!node) return;
-  const baseFont = (obj.runs && obj.runs.length && obj.runs[0][1]) || defaults().font;
-  composing = false;
-
-  const editor = document.createElement('div');
-  editor.className = 'text-editor';
-  editor.contentEditable = 'true';
-  editor.spellcheck = false;
-  editor.style.fontFamily = cssFont(baseFont);
-  editor.style.color = obj.hex;
-
-  for (const [text, font] of obj.runs || []) {
-    if (text) editor.appendChild(runSpan(text, font));
-  }
-
-  node.innerHTML = '';
-  node.classList.add('editing');
-  node.appendChild(editor);
+  const baseFont = boxFont(obj);
+  const style = {
+    size: obj.size,
+    color: obj.color,
+    line_height: obj.line_height,
+  };
+  const editor = mountEditor(obj, node, { runs: obj.runs || [], style, baseFont });
 
   editing = {
     id: obj.id,
@@ -234,8 +175,8 @@ export async function beginEdit(obj) {
     editor,
     page: obj.page,
     baseFont,
-    height: obj.h,
-    style: { size: obj.size, color: obj.color, line_height: obj.line_height },
+    height: editor.height() / pxPerPt(),
+    style,
   };
   // 「当前默认值」跟着这个框走：下一个新建的文本框就用这一套。
   currentDefault = {
@@ -246,378 +187,26 @@ export async function beginEdit(obj) {
     width: obj.w,
   };
 
-  applyEditorMetrics();
   editor.focus();
-  caretToEnd(editor);
+  editor.caretToEnd();
   syncTextBar();
-  editor.addEventListener('keydown', onEditorKey);
-  editor.addEventListener('input', scheduleEditorHeight);
-  // 粘贴、拖放一律走纯文本：contenteditable 默认会把源文档的字体、颜色、
-  // 甚至 <div> 结构一起搬进来，提交时字体对不上、换行还会丢。
-  editor.addEventListener('paste', onEditorPaste);
-  editor.addEventListener('drop', onEditorDrop);
-  editor.addEventListener('compositionstart', () => {
-    composing = true;
+}
+
+/** 在对象节点里挂一个编辑层。节点原有内容会被清掉。 */
+function mountEditor(obj, node, { runs, style, baseFont }) {
+  node.classList.add('editing');
+  return createEditor({
+    host: node,
+    runs,
+    baseFont,
+    style,
+    k: pxPerPt(),
+    fontCss: cssFont,
+    colorHex: (key) => paletteHex('text', key),
+    onHeight: (height) => onEditorHeight(obj.id, height),
+    onEscape: exitEditToSelect,
+    onCommit: () => commitEdit(),
   });
-  editor.addEventListener('compositionend', () => {
-    composing = false;
-    scheduleEditorHeight();
-  });
-}
-
-function applyEditorMetrics() {
-  if (!editing) return;
-  const k = pxPerPt();
-  const { editor, style } = editing;
-  editor.style.fontSize = `${style.size * 0.75 * k}px`;
-  editor.style.lineHeight = `${style.line_height * style.size * 0.75 * k}px`;
-  editor.style.color = paletteHex('text', style.color);
-  syncEditorHeight();
-}
-
-/**
- * 让框的高度跟着编辑内容走。
- *
- * 编辑层是 contenteditable，浏览器自己排；框的高度却还停在上一次提交时的值，
- * 多敲两行字就溢出到框外。这里临时把编辑层改成高度自适应，量一次内容高度，
- * 再写回对象节点。
- *
- * 末尾的回车在浏览器里不占行盒（块末尾的换行会被吃掉），后端却把它算作一行：
- * 补一个不可编辑的零宽撑行元素把那个空行撑出来，既让光标有地方落，也让两边
- * 的高度一致。
- */
-function syncEditorHeight() {
-  if (!editing) return;
-  const { editor, node, style } = editing;
-  const k = pxPerPt();
-  const lineHeight = style.line_height * style.size * 0.75 * k;
-  ensureEolLine();
-  const previousHeight = editor.style.height;
-  const previousBottom = editor.style.bottom;
-  editor.style.height = 'auto';
-  editor.style.bottom = 'auto';
-  const content = Math.max(lineHeight, editor.scrollHeight);
-  editor.style.height = previousHeight;
-  editor.style.bottom = previousBottom;
-  node.style.height = `${content}px`;
-  editing.height = content / k;
-  updateLiveTextSize(editing.id, editing.obj.w, editing.height);
-  placeBar();
-}
-
-/**
- * 末尾空行的落点。
- *
- * 哨兵把空行撑起来了，但光标停在哨兵**前面**时，浏览器会把它画在上一行的行尾
- * ——「末尾的换行」本身不是一个能停光标的位置。在换行与哨兵之间放一个零宽字符，
- * 光标停到它后面，就稳稳落在新起的空行上；提交时 collectRuns 会把它剔掉。
- */
-function eolMarker(editor) {
-  const last = editor.lastChild;
-  const sentinel =
-    last && last.nodeType === 1 && last.dataset && last.dataset.eol === '1' ? last : null;
-  const previous = sentinel ? sentinel.previousSibling : editor.lastChild;
-  if (previous && previous.nodeType === 3 && previous.nodeValue.endsWith(ZWSP)) {
-    return previous;
-  }
-  const marker = document.createTextNode(ZWSP);
-  if (sentinel) editor.insertBefore(marker, sentinel);
-  else editor.appendChild(marker);
-  return marker;
-}
-
-/** 文字以换行结尾时，在末尾放一个零宽哨兵，让最后的空行真的占一行。 */
-function ensureEolLine() {
-  // 输入法组字期间不要动 DOM：在候选词旁边插节点会把组字打断。
-  if (!editing || composing) return;
-  const { editor } = editing;
-  const sentinels = [...editor.querySelectorAll('[data-eol="1"]')];
-  let last = editor.lastChild;
-
-  if (editorText(editor).endsWith('\n')) {
-    // 浏览器有时会在末尾补一个 <br> 撑行。前面已经有真正的 \n 时它只是
-    // 占位，留着会让高度多出一行；如果它是唯一的换行，就换成文本 \n，
-    // 后续的删除逻辑只认文本换行。
-    while (last && last.nodeType === 1 && last.tagName === 'BR') {
-      last.remove();
-      if (!editorText(editor).endsWith('\n')) {
-        editor.appendChild(document.createTextNode('\n'));
-        break;
-      }
-      last = editor.lastChild;
-    }
-    const sentinel = Boolean(
-      last && last.nodeType === 1 && last.dataset && last.dataset.eol === '1'
-    );
-    if (sentinel) {
-      // 哨兵只能有一个，而且必须在末尾；编辑过程中可能被插到中间去。
-      last.style.height = editor.style.lineHeight || '1lh';
-      sentinels.forEach((node) => {
-        if (node !== last) node.remove();
-      });
-      eolMarker(editor);
-      return;
-    }
-    sentinels.forEach((node) => node.remove());
-    const span = document.createElement('span');
-    span.className = 'text-eol';
-    span.dataset.eol = '1';
-    // 空元素不接收输入：光标停在它前面时，打字会插到它前面，而不是插进
-    // 哨兵里被随后的 cleanup 一起删掉。
-    span.contentEditable = 'false';
-    span.style.height = editor.style.lineHeight || '1lh';
-    editor.appendChild(span);
-    eolMarker(editor);
-    return;
-  }
-  if (!sentinels.length) return;
-  // 光标可能正停在哨兵里，先挪到末尾再拆，别把光标一起删掉。
-  const selection = window.getSelection();
-  if (
-    selection &&
-    selection.rangeCount &&
-    sentinels.some((node) => node.contains(selection.getRangeAt(0).startContainer))
-  ) {
-    caretToEnd(editor);
-  }
-  sentinels.forEach((node) => node.remove());
-}
-
-function onEditorKey(event) {
-  // 输入法组字时的回车/退格属于输入法：拦下来会把候选词直接吃掉。
-  if (event.isComposing || event.keyCode === 229) return;
-  if (event.key === 'Backspace' && dropTrailingLine()) {
-    event.preventDefault();
-    return;
-  }
-  if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey) {
-    // 保持 DOM 扁平：回车插的是真正的换行符，不是 <div> 套 <div>。
-    event.preventDefault();
-    insertPlainText('\n');
-    return;
-  }
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    exitEditToSelect();
-    return;
-  }
-  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-    event.preventDefault();
-    commitEdit();
-  }
-}
-
-/**
- * 光标在末尾空行时，浏览器不会把上一行的换行符当成可删字符：它要么去删
- * 上一行最后一个字，要么删掉零宽哨兵再补一个 <br>，于是「往回删」看起来
- * 永远删不掉最后一行。这里直接把最后一个换行符从 DOM 里摘掉。
- *
- * 只处理「光标在文档末尾、前面是换行」这一种情况；其它位置的换行删除交给
- * 浏览器，它处理得比我们准。
- */
-function dropTrailingLine() {
-  if (!editing) return false;
-  const selection = window.getSelection();
-  if (!selection || !selection.rangeCount) return false;
-  const range = selection.getRangeAt(0);
-  if (!range.collapsed || !editing.editor.contains(range.commonAncestorContainer)) return false;
-  if (!editorText(editing.editor).endsWith('\n')) return false;
-
-  const before = document.createRange();
-  before.selectNodeContents(editing.editor);
-  before.setEnd(range.startContainer, range.startOffset);
-  const after = document.createRange();
-  after.selectNodeContents(editing.editor);
-  after.setStart(range.endContainer, range.endOffset);
-  const read = (piece) =>
-    collectRuns(piece.cloneContents(), editing.baseFont)
-      .map(([text]) => text)
-      .join('');
-  if (read(after) !== '' || !read(before).endsWith('\n')) return false;
-
-  const { editor } = editing;
-  // 找最后一个含换行的文本节点。哨兵里的零宽字符不算。
-  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-  let target = null;
-  while (walker.nextNode()) {
-    const node = walker.currentNode;
-    if (node.parentElement && node.parentElement.closest('[data-eol="1"]')) continue;
-    if (node.nodeValue.includes('\n')) target = node;
-  }
-  if (!target) return false;
-
-  const value = target.nodeValue;
-  const index = value.lastIndexOf('\n');
-  target.nodeValue = value.slice(0, index) + value.slice(index + 1);
-  if (!target.nodeValue) target.remove();
-
-  // 哨兵和浏览器补在末尾的 <br> 都不是用户敲的换行，一起清掉。
-  editor.querySelectorAll('[data-eol="1"]').forEach((node) => node.remove());
-  while (editor.lastChild && editor.lastChild.nodeType === 1 && editor.lastChild.tagName === 'BR') {
-    editor.lastChild.remove();
-  }
-  caretToEnd(editor);
-  scheduleEditorHeight();
-  return true;
-}
-
-/** 粘贴、拖放进来的文本一律当纯文本：不要字体、颜色、字号，也不要块级结构。 */
-function plainText(raw) {
-  return String(raw || '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/\u00a0/g, ' ')
-    .replace(/\u200b/g, '')
-    .replace(/\t/g, '    ')
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
-}
-
-function onEditorPaste(event) {
-  const data = event.clipboardData;
-  if (!data) return;
-  event.preventDefault();
-  event.stopPropagation();
-  insertPlainText(plainText(data.getData('text/plain')));
-}
-
-function onEditorDrop(event) {
-  const data = event.dataTransfer;
-  const raw = data ? data.getData('text/plain') : '';
-  if (!raw) return; // 文件、图片交给画布
-  event.preventDefault();
-  event.stopPropagation();
-  if (document.caretRangeFromPoint) {
-    const point = document.caretRangeFromPoint(event.clientX, event.clientY);
-    if (point && editing && editing.editor.contains(point.startContainer)) {
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(point);
-    }
-  }
-  insertPlainText(plainText(raw));
-}
-
-/** 光标在编辑层里就返回当前 range；不在就补到末尾——点过工具条也不能让回车失效。 */
-function editorRange() {
-  if (!editing) return null;
-  const selection = window.getSelection();
-  if (selection && selection.rangeCount) {
-    const range = selection.getRangeAt(0);
-    if (editing.editor.contains(range.commonAncestorContainer)) return range;
-  }
-  caretToEnd(editing.editor);
-  const again = window.getSelection();
-  return again && again.rangeCount ? again.getRangeAt(0) : null;
-}
-
-/** 光标之后还有没有内容。零宽占位不算，不然连着敲两次回车就认错了。 */
-function textAfterCaret(range) {
-  if (!editing) return '';
-  const tail = document.createRange();
-  tail.selectNodeContents(editing.editor);
-  tail.setStart(range.startContainer, range.startOffset);
-  return collectRuns(tail.cloneContents(), editing.baseFont)
-    .map(([text]) => text)
-    .join('');
-}
-
-function insertPlainText(text) {
-  if (!text) return;
-  const range = editorRange();
-  if (!range) return;
-  range.deleteContents();
-  const node = document.createTextNode(text);
-  range.insertNode(node);
-  range.setStartAfter(node);
-  range.collapse(true);
-  let caret = range;
-  // 末尾的换行自己不长行盒：后面什么都没有时，光标会被画在上一行的行尾，
-  // 看上去就是「字换行了、光标没跟下来」。补一个零宽落点，把光标放进它后面，
-  // 就落在新起的空行上。提交时 collectRuns 会把它剔掉，不进正文。
-  if (text.endsWith('\n') && !textAfterCaret(range)) {
-    const marker = eolMarker(editing.editor);
-    caret = document.createRange();
-    caret.setStart(marker, marker.nodeValue.length);
-    caret.collapse(true);
-  }
-  const selection = window.getSelection();
-  selection.removeAllRanges();
-  selection.addRange(caret);
-  scheduleEditorHeight();
-}
-
-let heightFrame = 0;
-// 输入法组字中：这期间不改 DOM，等 compositionend 再量高度。
-let composing = false;
-
-/** 输入很密，按帧合并一次高度测量，别每个字符都强制回流。 */
-function scheduleEditorHeight() {
-  if (heightFrame) return;
-  heightFrame = window.requestAnimationFrame(() => {
-    heightFrame = 0;
-    syncEditorHeight();
-  });
-}
-
-/**
- * 把 DOM 拆成「文字 + 字体」的段。零宽占位符要剔掉。
- *
- * 块级元素的边界也是换行：粘贴进来的 <div>a</div><div>b</div> 在浏览器里是
- * 两行，textContent 里却连在一起。不补这个换行，提交时两行会粘成一行。
- */
-function collectRuns(root, baseFont) {
-  const runs = [];
-  let pendingBreak = false;
-  const add = (text, font) => {
-    if (!text) return;
-    const last = runs[runs.length - 1];
-    if (last && last[1] === font) last[0] += text;
-    else runs.push([text, font]);
-  };
-  const atLineStart = () => {
-    const last = runs[runs.length - 1];
-    return !last || last[0].endsWith('\n');
-  };
-  const emit = (text, font) => {
-    if (!text) return;
-    // 刚走完一个块：它后面自带一次换行，等下一段内容出现时再补，免得留下
-    // 一个多余的行尾换行（块末尾的换行浏览器是不画的）。
-    if (pendingBreak) {
-      pendingBreak = false;
-      if (!atLineStart()) add('\n', font);
-    }
-    add(text, font);
-  };
-  const walk = (node, font) => {
-    for (const child of node.childNodes) {
-      if (child.nodeType === 3) {
-        emit(child.nodeValue.split(ZWSP).join(''), font);
-        continue;
-      }
-      if (child.nodeType !== 1) continue;
-      if (child.tagName === 'BR') {
-        // 浏览器会在块末尾补 <br> 撑行；前面已经是换行时它只是占位，
-        // 不是用户又敲了一行。真换行由我们插入的 \n 文本节点负责。
-        if (!atLineStart()) emit('\n', font);
-        continue;
-      }
-      const own = child.dataset && child.dataset.font ? child.dataset.font : font;
-      const block = BLOCK_TAGS.has(child.tagName);
-      if (block && !atLineStart()) add('\n', font);
-      walk(child, own);
-      if (block) pendingBreak = true;
-    }
-  };
-  walk(root, baseFont);
-  return runs;
-}
-
-/** 编辑层里真正的文字（含块级边界与 <br> 的换行），高度与「是不是默认文本」都按它算。 */
-function editorText(root) {
-  return collectRuns(root, '').map(([text]) => text).join('');
-}
-
-function serialize(root) {
-  return collectRuns(root, editing ? editing.baseFont : defaults().font);
 }
 
 /** 编辑完还是设置里的默认文本：这个框只是占位，删掉。 */
@@ -625,45 +214,51 @@ function defaultText() {
   return String((state.data && state.data.defaults && state.data.defaults.text_default) || '');
 }
 
+function sameRuns(left, right) {
+  if (left.length !== right.length) return false;
+  return left.every(
+    (run, index) => run.text === right[index][0] && run.font === right[index][1]
+  );
+}
+
 export async function commitEdit() {
   if (!editing) return;
   const current = editing;
-  const runs = serialize(current.editor);
   editing = null;
+
+  const runs = current.editor.runs();
+  const style = current.editor.style();
+  const joined = runs.map((run) => run.text).join('');
 
   // 内容还是默认文本：这个框没被真正编辑过，交回后端删掉。
   const preset = defaultText();
-  const joined = runs.map(([text]) => text).join('');
   const placeholder = Boolean(preset.trim()) && joined.trim() === preset.trim();
 
   // 进去看一眼又出来不该留下一条撤销记录。空框（runs 为空）仍然要走一次，
   // 让后端把它删掉。
-  const sameRuns = JSON.stringify(runs) === JSON.stringify(current.obj.runs || []);
-  const sameStyle =
-    current.style.size === current.obj.size &&
-    current.style.color === current.obj.color &&
-    current.style.line_height === current.obj.line_height;
-  if (runs.length && sameRuns && sameStyle && !placeholder) {
-    // 内容没变，但编辑层已经拆了：必须把普通文本节点装回去，否则页面会停在
-    // 「看着还在编辑、其实 editing 已经是 null」的状态，缩放时字号也不跟着变。
+  const unchanged =
+    runs.length &&
+    sameRuns(runs, current.obj.runs || []) &&
+    style.size === current.obj.size &&
+    style.color === current.obj.color &&
+    style.line_height === current.obj.line_height;
+  if (unchanged && !placeholder) {
     restoreTextNode(current);
     syncTextBar();
     return;
   }
 
-  const snapshot = await call(
-    'update_text',
-    current.id,
-    runs,
-    {
-      size: current.style.size,
-      color: current.style.color,
-      line_height: current.style.line_height,
-    },
-    true
-  );
-  if (snapshot) apply(snapshot);
-  else restoreTextNode(current);
+  const snapshot = await call('update_text', current.id, runs, style, true);
+  if (snapshot) {
+    apply(snapshot);
+    // 回包没重建这一页（例如签名没变）：编辑层要自己收掉，否则界面会停在
+    // 「看着还在编辑、其实 editing 已经是 null」的状态。
+    if (current.node.isConnected && current.node.classList.contains('editing')) {
+      restoreTextNode(current);
+    }
+  } else {
+    restoreTextNode(current);
+  }
 }
 
 /**
@@ -688,6 +283,8 @@ async function exitEditToSelect() {
 
 /** 把编辑层换回按模型渲染的普通文本框。 */
 function restoreTextNode(current) {
+  if (current.editor) current.editor.destroy();
+  current.node.classList.remove('editing');
   if (!current.node.isConnected) return;
   current.node.replaceWith(textNode(current.obj, pxPerPt()));
 }
@@ -702,20 +299,6 @@ function selectedText() {
   return obj && obj.kind === 'text' ? obj : null;
 }
 
-/** 光标/选区落在哪个字体段里。工具栏显示它，而不是永远显示第一段的字体。 */
-function currentFont() {
-  if (!editing) return defaults().font;
-  const selection = window.getSelection();
-  if (!selection || !selection.rangeCount) return editing.baseFont;
-  const range = selection.getRangeAt(0);
-  if (!editing.editor.contains(range.commonAncestorContainer)) return editing.baseFont;
-  let node = range.startContainer;
-  if (node.nodeType === 3) node = node.parentElement;
-  const hit = node && node.closest ? node.closest('[data-font]') : null;
-  if (hit && editing.editor.contains(hit)) return hit.dataset.font;
-  return editing.baseFont;
-}
-
 /** 工具栏现在该跟着谁：编辑中的框优先，否则是唯一选中的文本框。 */
 function barTarget() {
   if (editing) {
@@ -723,7 +306,7 @@ function barTarget() {
       id: editing.id,
       obj: editing.obj,
       live: true,
-      font: currentFont(),
+      font: editing.editor.caretFont(),
       style: editing.style,
     };
   }
@@ -805,22 +388,29 @@ function buildBar(target) {
   // 工具条会跨多次快照复用；回调里不能再用 buildBar 时捕获的旧对象，
   // 否则改完文字再改字体/字号，会把旧内容一起写回去。
   const liveTarget = () => (bar && bar.id === target.id ? bar.target : target);
-  const picker = selectBox(fonts, target.font, async (value) => {
-    const current = liveTarget();
-    try {
-      const changed = current.live
-        ? await applyFont(value)
-        : await applyFontToBox(current.obj, value);
-      // 一个字符都换不了时，把下拉框退回真实字体，别停在一个没生效的选项上。
-      if (!changed && bar && bar.picker) {
-        bar.picker.setValue(current.live ? currentFont() : boxFont(current.obj));
+  const picker = selectBox(
+    fonts,
+    target.font,
+    async (value) => {
+      const current = liveTarget();
+      try {
+        const changed = current.live
+          ? await applyFont(value)
+          : await applyFontToBox(current.obj, value);
+        // 一个字符都换不了时，把下拉框退回真实字体，别停在一个没生效的选项上。
+        if (!changed && bar && bar.picker) {
+          bar.picker.setValue(current.live ? current.font : boxFont(current.obj));
+        }
+      } catch (error) {
+        if (bar && bar.picker) {
+          bar.picker.setValue(current.live ? current.font : boxFont(current.obj));
+        }
       }
-    } catch (error) {
-      if (bar && bar.picker) {
-        bar.picker.setValue(current.live ? currentFont() : boxFont(current.obj));
-      }
-    }
-  });
+    },
+    // 选中项和显示值相同时也要执行：下拉框显示的是「光标处的字体」，全选一段
+    // 混排文字时它可能正好是目标字体，但选区里还有别的字体的字符。
+    { reapply: true }
+  );
   picker.addEventListener('mousedown', (event) => event.stopPropagation());
   el.appendChild(picker);
 
@@ -911,7 +501,8 @@ export function syncTextBar() {
 function setSize(target, value) {
   const next = Math.min(MAX_SIZE, Math.max(MIN_SIZE, Math.round(Number(value) || 0)));
   target.style.size = next;
-  if (target.live) applyEditorMetrics();
+  // 编辑层可能刚好在这一次点击之前被收掉了，用 target.live 当唯一依据不够。
+  if (target.live && editing) editing.editor.setStyle({ size: next });
   else applyStyleToBox(target.obj, { size: next });
   return next;
 }
@@ -921,18 +512,18 @@ function setLineHeight(target, value) {
   if (!Number.isFinite(raw)) return Number(target.style.line_height.toFixed(2));
   const next = Math.min(MAX_LINE_HEIGHT, Math.max(MIN_LINE_HEIGHT, raw));
   target.style.line_height = Math.round(next * 100) / 100;
-  if (target.live) applyEditorMetrics();
-  else applyStyleToBox(target.obj, { line_height: target.style.line_height });
+  if (target.live && editing) {
+    editing.editor.setStyle({ line_height: target.style.line_height });
+  } else {
+    applyStyleToBox(target.obj, { line_height: target.style.line_height });
+  }
   return Number(target.style.line_height.toFixed(2));
 }
 
 function setColor(target, key) {
   target.style.color = key;
-  if (target.live) {
-    applyEditorMetrics();
-  } else {
-    applyStyleToBox(target.obj, { color: key });
-  }
+  if (target.live && editing) editing.editor.setStyle({ color: key });
+  else applyStyleToBox(target.obj, { color: key });
   if (bar) {
     bar.el.querySelectorAll('.swatch').forEach((node) => {
       node.classList.toggle('active', node.dataset.color === key);
@@ -955,72 +546,38 @@ async function applyFontToBox(obj, key) {
   return Boolean(snapshot && snapshot.changed);
 }
 
-/** 给选区（或光标后面要敲的字）换字体。返回是否真的改了。 */
+/**
+ * 给选区（或光标后面要敲的字）换字体。返回是否真的改了。
+ *
+ * 选区里逐段问后端有没有目标字体的字形：能换的换，缺字形的保留原字体。
+ * 不能直接给整段套新字体——MuPDF 保存时会静默回退，屏幕和落盘的字形就对不上。
+ */
 async function applyFont(key) {
   if (!editing) return false;
-  const selection = window.getSelection();
-  if (!selection || !selection.rangeCount) return false;
-  const range = selection.getRangeAt(0);
-  if (!editing.editor.contains(range.commonAncestorContainer)) return false;
-
-  if (range.collapsed) {
-    // 光标塌着：塞一个零宽占位，后面敲的字就继承这个字体。
-    const span = runSpan(ZWSP, key);
-    range.insertNode(span);
-    const next = document.createRange();
-    next.setStart(span.firstChild, 1);
-    next.collapse(true);
-    selection.removeAllRanges();
-    selection.addRange(next);
+  const editor = editing.editor;
+  const picked = editor.selectionRuns();
+  const hasText = picked.some((run) => run.text);
+  if (!hasText) {
+    // 光标塌着：记下字体，下一个字用它。模型里还没有文字，所以不动撤销栈。
+    editor.setPendingFont(key);
+    if (bar && bar.picker) bar.picker.setValue(key);
     return true;
   }
 
-  // 选区里的字符逐个问后端有没有目标字体的字形：能换的换，缺字形的保留
-  // 原字体。不能直接给整段套新字体——MuPDF 保存时会静默回退，屏幕和落盘
-  // 的字形就对不上了。
-  const startContainer = range.startContainer;
-  const startOffset = range.startOffset;
-  const endContainer = range.endContainer;
-  const endOffset = range.endOffset;
-  const runs = collectRuns(range.cloneContents(), editing.baseFont);
-  if (!runs.length) return false;
-
-  const result = await call('retarget_runs', key, runs);
+  const result = await call(
+    'retarget_runs',
+    key,
+    picked.map((run) => [run.text, run.font])
+  );
   if (!result || !result.ok) return false;
   const retargeted = (result.runs || []).filter(([text]) => text);
   if (!retargeted.length) return false;
   // 一个字符都换不了（比如整段中文选 Times）：不动 DOM，让工具栏退回原字体。
   if (!retargeted.some(([, family]) => family === result.font)) return false;
+  // 等回包期间编辑层可能已经关了。
+  if (!editing || editing.editor !== editor) return false;
 
-  // 等回包期间选区或编辑框可能已经变了。
-  if (!editing || !editing.editor.isConnected) return false;
-  const now = window.getSelection();
-  if (!now || !now.rangeCount) return false;
-  const current = now.getRangeAt(0);
-  if (
-    current.startContainer !== startContainer ||
-    current.startOffset !== startOffset ||
-    current.endContainer !== endContainer ||
-    current.endOffset !== endOffset
-  ) {
-    return false;
-  }
-
-  current.deleteContents();
-  const holder = document.createDocumentFragment();
-  for (const [text, family] of retargeted) holder.appendChild(runSpan(text, family));
-  const first = holder.firstChild;
-  const last = holder.lastChild;
-  current.insertNode(holder);
-
-  if (first && last) {
-    const next = document.createRange();
-    next.setStartBefore(first);
-    next.setEndAfter(last);
-    now.removeAllRanges();
-    now.addRange(next);
-  }
-  scheduleEditorHeight();
+  editor.replaceSelection(retargeted.map(([text, font]) => ({ text, font })));
   return true;
 }
 
@@ -1075,14 +632,35 @@ export function bindText() {
 
   document.addEventListener('selection:changed', syncTextBar);
 
+  // 选中一个文本框（没在编辑）时按 Ctrl+C：把整框文字放进剪贴板。
+  //
+  // 不这么做的话，这个动作在画布上完全没有响应——页面是 user-select: none，
+  // 浏览器没有可复制的选区，剪贴板一个字节都不会变，用户看到的就是「复制
+  // 了，但粘贴不出来、剪贴板历史里也没有」。编辑中的复制由编辑层自己处理。
+  document.addEventListener('copy', (event) => {
+    if (editing) return;
+    // 焦点在输入框里时，复制的是输入框自己的内容，别抢。
+    const active = document.activeElement;
+    if (
+      active &&
+      (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)
+    ) {
+      return;
+    }
+    const obj = selectedText();
+    if (!obj) return;
+    const selection = window.getSelection();
+    if (selection && selection.rangeCount && !selection.isCollapsed) return; // 有真实选区，交给浏览器
+    const text = (obj.runs || []).map((run) => run[0]).join('');
+    if (!text || !event.clipboardData) return;
+    event.preventDefault();
+    event.clipboardData.setData('text/plain', text);
+  });
+
   // 光标在混排文字里移动时，工具栏的字体要跟着走，不能一直停在第一段的字体上。
   document.addEventListener('selectionchange', () => {
     if (!editing || !bar || !bar.picker) return;
-    const selection = window.getSelection();
-    if (!selection || !selection.rangeCount) return;
-    const range = selection.getRangeAt(0);
-    if (!editing.editor.contains(range.commonAncestorContainer)) return;
-    const font = currentFont();
+    const font = editing.editor.caretFont();
     if (bar.picker.dataset.value !== font) bar.picker.setValue(font);
   });
 
@@ -1093,21 +671,40 @@ export function bindText() {
 
   document.addEventListener('layout:done', () => {
     if (editing) {
-      const node = objectEl(editing.id);
-      if (node) {
+      if (!editing.node.isConnected) {
+        // 页面被整体重建过（对象节点换了一批）：把编辑层挂回新节点，正在敲的
+        // 内容不能丢。模型在编辑层里，重新挂一次就还在。
+        const node = objectEl(editing.id);
+        if (!node) {
+          editing.editor.destroy();
+          editing = null;
+          hideBar();
+          return;
+        }
+        const runs = editing.editor.runs();
+        const style = editing.editor.style();
+        editing.editor.destroy();
+        Object.assign(editing.style, style);
         editing.node = node;
-        const editor = node.querySelector('.text-editor');
-        if (editor) editing.editor = editor;
+        editing.editor = mountEditor(editing.obj, node, {
+          runs,
+          style: editing.style,
+          baseFont: editing.baseFont,
+        });
+        editing.editor.focus();
+        editing.editor.caretToEnd();
+        syncTextBar();
       }
       // 缩放会同时改页面和对象尺寸，编辑层的字号与行高必须跟着重算，
       // 否则字还是旧的 px、框已经是新的 pt，看着就错位了。
-      applyEditorMetrics();
+      editing.editor.metrics(pxPerPt());
     }
     placeBar();
   });
 
   document.addEventListener('pages:rebuilt', () => {
     resetTextDefaults();
+    if (editing) editing.editor.destroy();
     editing = null;
     hideBar();
   });

@@ -62,12 +62,18 @@ window.addEventListener(
 
 /**
  * 自绘下拉框：点击展开选项，选中后回调。
+ *
+ * `config.reapply` 为真时，选中的项和当前值相同也照样回调。文本框的字体下拉
+ * 需要这个：显示的是「光标处的字体」，全选一段混排文字时它可能正好显示着目标
+ * 字体，但选区里还有别的字体的字符——这时候点同一个字体必须真的执行一次。
+ *
  * @param {Array<{value: string, label: string}>} options
  * @param {string} current 当前值
  * @param {(value: string) => void} onChange
+ * @param {{reapply?: boolean}} config
  * @returns {HTMLDivElement}
  */
-export function selectBox(options, current, onChange) {
+export function selectBox(options, current, onChange, config = {}) {
   const box = document.createElement('div');
   box.className = 'select';
   box.setAttribute('role', 'combobox');
@@ -113,7 +119,7 @@ export function selectBox(options, current, onChange) {
       button.addEventListener('click', (event) => {
         event.stopPropagation();
         const next = option.value;
-        if (next === value) {
+        if (next === value && !config.reapply) {
           close();
           return;
         }
