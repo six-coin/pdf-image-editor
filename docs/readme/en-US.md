@@ -122,7 +122,7 @@ If opening fails you get a reason (corrupt file, encrypted, bad page count); the
 
 | Action | Effect |
 |---|---|
-| `Ctrl` + wheel | Zoom around the pointer |
+| `Ctrl` + wheel | Zoom: the page stays horizontally centred, the vertical anchor follows the pointer |
 | `Ctrl+=` / `Ctrl+-` | Zoom in / out (20% per step) |
 | `Ctrl+0` | Fit width |
 | `Ctrl+1` | Back to 100% |
@@ -131,6 +131,8 @@ If opening fails you get a reason (corrupt file, encrypted, bad page count); the
 The zoom range is 10%–800%. Zooming only changes the on-screen page size; bitmaps are fetched in **steps**, so a new image is requested only when the ratio crosses a step boundary — continuous zooming in between does not re-transfer anything.
 
 **Zooming happens in two beats**: the wheel immediately scales the picture to the new ratio using the pixels already on screen (so it looks slightly soft for a moment), and about 0.1 s after you stop, the layout is redone at the new ratio and the bitmap for that step is fetched — the page sharpens. This is the same feel as `Ctrl`+wheel in a browser, and it keeps large documents from stuttering once per wheel tick. Touching the canvas while a zoom is still settling applies it right away before handling the gesture.
+
+**Horizontally the page always stays centred**: continuous zooming never slides it towards the pointer, at any ratio. If you have scrolled sideways yourself, whatever sits at the centre of the viewport stays there instead of snapping back. Vertically the anchor follows the pointer — pages are stacked, so the stretch you are zooming into does not run away.
 
 ### Pan
 

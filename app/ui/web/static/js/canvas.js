@@ -176,8 +176,26 @@ function layoutMetrics() {
     padY: parseFloat(style.paddingTop) || 0,
     gap: parseFloat(style.rowGap) || 0,
     width: box.clientWidth,
+    height: box.clientHeight,
     widest: list.length ? Math.max(...list.map((page) => page.w)) : 0,
   };
+}
+
+/**
+ * 这个比例下内容会不会溢出视口。
+ *
+ * 分轴判断：页比视口窄时是居中的，这时**不该动滚动条**——`transform` 会把可滚动
+ * 范围一起放大，不拦的话「页明明装得下」也会被滚出居中位置，表现就是连续缩放
+ * 到后半段页开始往一边滑。
+ */
+function overflows(metrics, zoom) {
+  const pages = (state.data && state.data.pages) || [];
+  if (!pages.length || !metrics) return { x: false, y: false };
+  const k = zoom * BASE_PX_PER_PT;
+  const x = metrics.widest * k > metrics.width - metrics.padX * 2;
+  let total = metrics.padY * 2 + metrics.gap * Math.max(0, pages.length - 1);
+  for (const page of pages) total += page.h * k;
+  return { x, y: total > metrics.height };
 }
 
 /**
@@ -237,13 +255,17 @@ function pageNear(clientX, clientY, metrics, shown) {
 /**
  * 立刻把画面缩到 `next`。
  *
- * 两件事一起做：
+ * 三件事一起做：
  *
  * 1. **页框到位**：把「按新比例排版后这一页会在哪」算出来，用一个 translate 抵消
  *    居中、内边距、页间距这些不随缩放走的偏移。这样预览里的页和落地后的页在同一个
  *    位置，不会先往左上跑再跳回中间。
- * 2. **锚点不动**：光标下那一点尽量留在原地（按增量算，连滚多格也准）。页比视口窄
- *    时滚动条本来就动不了，这一项自然不起作用——那正是第 1 条兜住的场景。
+ * 2. **水平居中**：水平锚点取**视口中心**，不是光标。页本来就是居中的，缩放时让它
+ *    继续居中；用户手动横向滚过的话，中心处的内容留在原地，也不会被拉回去。
+ *    （早先拿光标当水平锚点：页还装得下时靠居中摆位、一旦装不下改成咬光标，同一次
+ *    连续缩放里规则中途换掉，后半段页就朝一边滑。）
+ * 3. **竖直咬光标**：页是上下排的，跟着鼠标才自然。只有真的溢出时才滚动，装得下
+ *    的时候靠 translate 保持页框位置。
  */
 function previewZoom(next, ax, ay) {
   const pages = pagesBox();
@@ -254,11 +276,14 @@ function previewZoom(next, ax, ay) {
   const metrics = layoutMetrics();
   const shown = state.view.zoom ? visualZoom / state.view.zoom : 1;
   const scale = state.view.zoom ? next / state.view.zoom : 1;
-  const clientX = rect.left + ax;
-  const clientY = rect.top + ay;
+  const cursorX = rect.left + ax;
+  const cursorY = rect.top + ay;
+  // 水平锚点固定在视口中心；竖直锚点跟着光标。
+  const centerX = rect.left + rect.width / 2;
+  const anchorX = rect.width / 2;
   const k1 = state.view.zoom * BASE_PX_PER_PT;
 
-  const near = metrics && state.data ? pageNear(clientX, clientY, metrics, shown) : null;
+  const near = metrics && state.data ? pageNear(cursorX, cursorY, metrics, shown) : null;
   const from = near ? pageFrame(near.index, state.view.zoom, metrics) : null;
   const to = near ? pageFrame(near.index, next, metrics) : null;
   const tx = from && to ? to.left - from.left * scale : 0;
@@ -271,14 +296,18 @@ function previewZoom(next, ax, ay) {
   let pxPt = 0;
   let pyPt = 0;
   if (near && from) {
-    // 锚点在这一页里的位置（pt），落地时按它反算滚动位置
-    pxPt = (clientX - near.left) / (k1 * shown);
-    pyPt = (clientY - near.top) / (k1 * shown);
+    // 两个锚点各自落在这一页里的位置（pt），落地时按它们反算滚动位置
+    pxPt = (centerX - near.left) / (k1 * shown);
+    pyPt = (cursorY - near.top) / (k1 * shown);
     // 锚点在内容坐标里的位置：滚动增量要按它算，translate 的增量也算进去
     const localX = from.left + pxPt * k1;
     const localY = from.top + pyPt * k1;
-    box.scrollLeft += localX * (scale - shown) + (tx - previewShift.x);
-    box.scrollTop += localY * (scale - shown) + (ty - previewShift.y);
+    // 只有这一轴真的溢出时才滚动。页装得下的时候是靠 translate 保持居中的，
+    // 这时候再滚就是把页推出居中位置（transform 让可滚动范围变大了，浏览器
+    // 允许滚，但不该滚）。
+    const fit = overflows(metrics, next);
+    if (fit.x) box.scrollLeft += localX * (scale - shown) + (tx - previewShift.x);
+    if (fit.y) box.scrollTop += localY * (scale - shown) + (ty - previewShift.y);
     page = near.index;
   }
 
@@ -286,7 +315,7 @@ function previewZoom(next, ax, ay) {
   visualZoom = next;
   state.view.zoomPreview = next;
   renderZoom();
-  return { page, pxPt, pyPt };
+  return { page, pxPt, pyPt, ax: anchorX, ay };
 }
 
 /**
@@ -295,9 +324,9 @@ function previewZoom(next, ax, ay) {
  * 排版必须用 `state.view.zoom`，而不是屏幕上的比例——预览期间 DOM 还是按
  * 旧比例排的，快照落地时调用的 `layoutPages()` 也照旧比例算，两边才对得上。
  *
- * 滚动位置按「落地后这一页的实际位置」反算：把锚点在这一页里的位置换算成新的
- * 像素坐标，再看它离光标差多少就滚多少。居中、内边距、页间距这些不随缩放走的
- * 偏移都由排版自己算好，不需要另写一套公式，也不会和 CSS 走岔。
+ * 滚动位置按「落地后这一页的实际位置」反算：把两个锚点（水平是视口中心、竖直是
+ * 光标）在这一页里的位置换算成新的像素坐标，再看它们离目标差多少就滚多少。
+ * 居中、内边距、页间距这些不随缩放走的偏移都由排版自己算好，不需要另写一套公式。
  */
 export function settleZoom() {
   if (settleTimer) {
@@ -329,7 +358,7 @@ export function settleZoom() {
       const k = pending.zoom * BASE_PX_PER_PT;
       const rect = el.getBoundingClientRect();
       const boxRect = box.getBoundingClientRect();
-      // 锚点现在跑到哪儿了，和光标差多少就滚多少
+      // 两个锚点现在跑到哪儿了，离目标差多少就滚多少
       box.scrollLeft += rect.left + pending.pxPt * k - (boxRect.left + pending.ax);
       box.scrollTop += rect.top + pending.pyPt * k - (boxRect.top + pending.ay);
     }
@@ -337,6 +366,12 @@ export function settleZoom() {
   reloadVisible();
 }
 
+/**
+ * 设成绝对比例。
+ *
+ * `anchor` 只用来定**竖直**锚点（页是上下排的，跟着光标才自然）；水平方向一律
+ * 以视口中心为准，页才会在缩放时继续居中——见 `previewZoom` 的说明。
+ */
 export function setZoom(zoom, anchor = null, force = false) {
   const next = clampZoom(zoom);
   const dpiChanged = dpiForZoom(next) !== state.view.dpi;
@@ -352,8 +387,9 @@ export function setZoom(zoom, anchor = null, force = false) {
   const point = previewZoom(next, ax, ay);
   pendingZoom = {
     zoom: next,
-    ax,
-    ay,
+    // 落地时按这两个目标点对齐：水平是视口中心，竖直是光标
+    ax: point ? point.ax : rect.width / 2,
+    ay: point ? point.ay : ay,
     page: point ? point.page : null,
     pxPt: point ? point.pxPt : 0,
     pyPt: point ? point.pyPt : 0,
