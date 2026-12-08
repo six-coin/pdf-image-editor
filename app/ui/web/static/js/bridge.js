@@ -73,16 +73,22 @@ function settle(map) {
 function retire(node) {
   if (!node.isConnected) return;
   const rect = node.getBoundingClientRect();
+  const size = window.getComputedStyle(node);
   const ghost = node.cloneNode(true);
   ghost.classList.remove('is-entering', 'is-leaving');
   ghost.style.position = 'fixed';
   ghost.style.left = `${rect.left}px`;
   ghost.style.top = `${rect.top}px`;
-  // 量出来的宽高要写死：离开容器后它是一块普通的 div，会撑满整行。
-  ghost.style.width = `${rect.width}px`;
-  ghost.style.height = `${rect.height}px`;
+  // 宽高要写死：离开容器后它是一块普通的 div，会撑满整行。取「用过的」布局尺寸，
+  // 不量矩形——进场动画带着 scale(0.96)，量出来小 4%，字会挤成两行。
+  ghost.style.width = size.width;
+  ghost.style.height = size.height;
   ghost.style.margin = '0';
   ghost.style.pointerEvents = 'none';
+  // 层次也要跟着搬：在容器里靠 .toast-root 的 z-index 200 压住弹窗，脱出来以后
+  // 自己就是 auto，会掉到弹窗（50）后面——退场那 0.2 秒看起来像钻到弹窗底下消失。
+  const root = node.parentElement;
+  ghost.style.zIndex = root ? window.getComputedStyle(root).zIndex : '';
   ghost.style.animation = 'toast-out 0.2s ease forwards';
   document.body.appendChild(ghost);
   window.setTimeout(() => ghost.remove(), 240);
