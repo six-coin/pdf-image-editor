@@ -3,7 +3,7 @@
    中间的连续缩放只改 CSS 尺寸，不重传图片。 */
 
 import { call } from './bridge.js';
-import { BASE_PX_PER_PT, clampZoom, dpiForZoom, state } from './state.js';
+import { BASE_PX_PER_PT, clampZoom, dpiForZoom, pageGap, state } from './state.js';
 import { layoutPages, pageEl, renderPageIndicator, renderZoom } from './render.js';
 import { scheduleRefresh } from './sync.js';
 
@@ -174,7 +174,7 @@ function layoutMetrics() {
   return {
     padX: parseFloat(style.paddingLeft) || 0,
     padY: parseFloat(style.paddingTop) || 0,
-    gap: parseFloat(style.rowGap) || 0,
+    // 页间距按 pt 定值、跟着缩放走，所以每个比例都要单独算（见 state.pageGap）
     width: box.clientWidth,
     height: box.clientHeight,
     widest: list.length ? Math.max(...list.map((page) => page.w)) : 0,
@@ -193,7 +193,7 @@ function overflows(metrics, zoom) {
   if (!pages.length || !metrics) return { x: false, y: false };
   const k = zoom * BASE_PX_PER_PT;
   const x = metrics.widest * k > metrics.width - metrics.padX * 2;
-  let total = metrics.padY * 2 + metrics.gap * Math.max(0, pages.length - 1);
+  let total = metrics.padY * 2 + pageGap(zoom) * Math.max(0, pages.length - 1);
   for (const page of pages) total += page.h * k;
   return { x, y: total > metrics.height };
 }
@@ -212,8 +212,9 @@ function pageFrame(index, zoom, metrics) {
   const k = zoom * BASE_PX_PER_PT;
   const info = pages[index];
   const content = Math.max(metrics.width - metrics.padX * 2, metrics.widest * k);
+  const gap = pageGap(zoom);
   let top = metrics.padY;
-  for (let i = 0; i < index; i += 1) top += pages[i].h * k + metrics.gap;
+  for (let i = 0; i < index; i += 1) top += pages[i].h * k + gap;
   return { left: metrics.padX + Math.max(0, (content - info.w * k) / 2), top };
 }
 
@@ -236,7 +237,7 @@ function pageNear(clientX, clientY, metrics, shown) {
     const height = info.h * k * shown;
     const left = origin.left + (metrics.padX + Math.max(0, (content - info.w * k) / 2)) * shown;
     const screenTop = origin.top + top * shown;
-    top += info.h * k + metrics.gap;
+    top += info.h * k + pageGap();
     if (clientX >= left && clientX <= left + width && clientY >= screenTop && clientY <= screenTop + height) {
       return { index: info.index, left, top: screenTop };
     }

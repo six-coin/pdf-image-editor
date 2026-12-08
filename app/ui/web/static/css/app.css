@@ -242,6 +242,8 @@
   /* 不能用 align-items:center：内容比容器宽时，左边那一半会滚不到。
      auto margin 在溢出时会解析成 0，左右都能滚到。 */
   align-items: flex-start;
+  /* 页间距由 layoutPages() 按 pt 定值写进 rowGap（跟着缩放走）；
+     这里的 gap 只是首帧的兜底。 */
   gap: var(--canvas-gap);
   padding: 24px 48px;
   /* max-content 让容器宽度跟着页面走，左右内边距才会真正算进可滚动区域；
@@ -330,21 +332,6 @@
   right: 0;
   height: 2px;
   margin-top: -1px;
-}
-
-.page-no {
-  position: absolute;
-  left: 50%;
-  bottom: -19px;
-  transform: translateX(-50%);
-  color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.page.locked .page-no {
-  color: var(--amber-text);
 }
 
 /* ---------- 图片对象 ---------- */

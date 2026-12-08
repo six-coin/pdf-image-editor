@@ -5,7 +5,7 @@ import { T } from './bridge.js';
 import { bandNode } from './highlight.js';
 import { accelFor, setBindings } from './keymap.js';
 import { paintRange } from './range.js';
-import { objectsOf, pxPerPt, state } from './state.js';
+import { objectsOf, pageGap, pxPerPt, state } from './state.js';
 import { editingHeight, editingId, textNode, updateTextMetrics } from './text.js';
 
 const $ = (id) => document.getElementById(id);
@@ -236,13 +236,13 @@ export function renderZoom() {
 
 /* ---------- 语言切换后的动态文案 ---------- */
 
-/** 页面角标上的「本页有 N 张旋转图片」。 */
+/** 页上的「本页有 N 张旋转图片」提示（挂在页元素本身，没有可见角标）。 */
 function applyPageTitles() {
   if (!state.data) return;
   for (const info of state.data.pages) {
     if (!info.locked) continue;
-    const label = document.querySelector(`.page[data-page="${info.index}"] .page-no`);
-    if (label) label.title = T('page.locked', { count: info.locked });
+    const section = pageEl(info.index);
+    if (section) section.title = T('page.locked', { count: info.locked });
   }
 }
 
@@ -285,14 +285,12 @@ function buildPages() {
     const guides = document.createElement('canvas');
     guides.className = 'guides';
 
-    const label = document.createElement('span');
-    label.className = 'page-no';
-    label.textContent = String(info.index + 1);
-
-    section.append(img, objects, guides, overlay, label);
+    // 页与页之间不画页码：页码在底部的浮标和属性栏里都有，页间只留空白。
+    // 旋转图片被保留的页仍然可查——提示挂在页本身，鼠标停上去能看到。
+    section.append(img, objects, guides, overlay);
     if (info.locked > 0) {
       section.classList.add('locked');
-      label.title = T('page.locked', { count: info.locked });
+      section.title = T('page.locked', { count: info.locked });
     }
     box.appendChild(section);
   }
@@ -301,6 +299,10 @@ function buildPages() {
 export function layoutPages() {
   if (!state.data) return;
   const k = pxPerPt();
+  // 页间距按 pt 定值、跟着缩放走：低倍时页挨得近，高倍时自然拉开，
+  // 不像固定屏幕像素那样在大比例下显得挤。
+  const box = $('pages');
+  if (box) box.style.rowGap = `${pageGap()}px`;
   for (const info of state.data.pages) {
     const el = pageEl(info.index);
     if (!el) continue;

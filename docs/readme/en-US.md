@@ -95,7 +95,11 @@ Always there, cannot be closed. Three icons decide what a press on the page does
 
 **Canvas**
 
-Pages are stacked vertically, and only four of them are rendered: the current page, the one after it, the one before it, and the page after that. Pages rendered earlier stay in place when you move away — nothing is unloaded — but distant pages are never rendered ahead of time. A floating "current page / total" chip sits in the bottom-left corner of the canvas and the same line appears at the bottom of the inspector; the busy bar on the right of the top bar shows progress for long tasks such as opening and preprocessing.
+Pages are stacked vertically, and only four of them are rendered: the current page, the one after it, the one before it, and the page after that. Pages rendered earlier stay in place when you move away — nothing is unloaded — but distant pages are never rendered ahead of time.
+
+Between pages there is **blank space only** — no page numbers; the number lives in the floating chip at the bottom-left of the canvas and at the bottom of the inspector. That gap is a fixed value in points and scales with the zoom, so pages spread out as you zoom in and close up as you zoom out instead of looking cramped at high ratios and far apart at low ones. On a page whose rotated images were kept as-is, hovering the page shows a note.
+
+The busy bar on the right of the top bar shows progress for long tasks such as opening and preprocessing.
 
 **Inspector**
 

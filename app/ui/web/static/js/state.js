@@ -32,6 +32,17 @@ export function pxPerPt() {
   return state.view.zoom * BASE_PX_PER_PT;
 }
 
+//: 页与页之间的空白，按 pt 定值：跟着缩放一起变，低倍时页挨得近、高倍时离得开。
+//: 18pt ≈ 6.35mm，正好是 A4 页高的 2%，在「适合宽度」下看着和以前的 24px 一样。
+export const PAGE_GAP_PT = 18;
+//: 屏幕像素下限。缩到 10% 时 18pt 只剩 2.4px，页会像连成一条，兜一下。
+const PAGE_GAP_MIN_PX = 8;
+
+/** 当前比例下页与页之间留多高（CSS px）。 */
+export function pageGap(zoom = state.view.zoom) {
+  return Math.max(PAGE_GAP_MIN_PX, PAGE_GAP_PT * zoom * BASE_PX_PER_PT);
+}
+
 /** 背景图该用多少 DPI：让图片像素正好等于屏幕设备像素，再多就浪费带宽。 */
 export function dpiForZoom(zoom = state.view.zoom) {
   const raw = 96 * zoom * state.view.dpr;
