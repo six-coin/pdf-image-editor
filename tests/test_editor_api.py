@@ -63,6 +63,19 @@ def test_snapshot_exposes_image_processing_settings(editor):
     assert data["trim_threshold"] == 64
 
 
+def test_snapshot_exposes_a_font_stack_per_family(editor):
+    """前端要拿到整条字体栈，不能只给主字体名。
+
+    微软雅黑没有下标数字，浏览器自己去挑回退字体就会和落盘的字形分叉。
+    """
+    instance, _server = editor
+    fonts = instance.get_state()["fonts"]
+    assert fonts
+    for item in fonts:
+        assert item["stack"].startswith(f'"{item["css"]}"')
+        assert item["stack"].endswith(("sans-serif", "serif"))
+
+
 def test_commit_transform_moves(editor, opened):
     instance, _server = editor
     opened()

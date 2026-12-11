@@ -1912,7 +1912,8 @@ class EditorApi:
             "align": dict(self._align),
             "palette": palette.palette_payload(),
             "fonts": [
-                {"key": key, "css": font_table.css_name(key)} for key in font_table.families()
+                {"key": key, "css": font_table.css_name(key), "stack": font_table.stack(key)}
+                for key in font_table.families()
             ],
             "defaults": {
                 "text_font": str(self._settings.get("text_font", "msyh")),

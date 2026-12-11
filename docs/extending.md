@@ -186,9 +186,10 @@ body.appendChild(
 文本框的字体是**白名单**：键写进 PDF 的 `/SixCoin` 里，两边必须一致。
 
 1. `app/core/fonts.py` 的 `FAMILIES` 里加一行 `(键, CSS 族名, (候选文件名, …))`；
-2. `app/settings.py` 的 `FONT_KEYS` 补上同一个键（settings 是基础层，不 import core，所以两边各写一份，`tests/test_settings.py` 会比对）；
-3. 两个语言文件加 `font.<键>`；
-4. 字体文件放在系统字体目录里即可，程序不打包字体。缺失时 `fonts.font()` 退回 Helvetica——汉字会变成方框，但保存不会失败。
+2. 同一文件的 `FALLBACKS` 里给它挑一条缺字回退链（黑体类用 `_SANS_CHAIN`，宋体类用 `_SERIF_CHAIN`）。没有这一步，主字体缺字形时（下标数字、生僻符号）MuPDF 会自己换成 Noto Serif，落盘的字形和屏幕上不是一套；
+3. `app/settings.py` 的 `FONT_KEYS` 补上同一个键（settings 是基础层，不 import core，所以两边各写一份，`tests/test_settings.py` 会比对）；
+4. 两个语言文件加 `font.<键>`；
+5. 字体文件放在系统字体目录里即可，程序不打包字体。缺失时 `fonts.font()` 退回 Helvetica——汉字会变成方框，但保存不会失败。
 
 选字体时注意两点：
 

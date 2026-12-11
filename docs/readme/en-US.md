@@ -365,6 +365,7 @@ Text boxes are saved as **real text** — not images, not PDF annotations:
 
 - Edge, Chrome and Acrobat display, select, search and copy them, and printing keeps them;
 - Fonts are **subsetted** before being embedded, so only the glyphs you used travel with the file — embedding all six fonts whole is 41 MB, a subsetted page of text is tens of KB;
+- Glyphs the chosen font does not have (subscript digits ₀₁₂₃₄₅₆₇₈₉, superscripts ⁰⁴⁶⁹ and the like) switch to a style-matched system font: sans-serif faces use Segoe UI, Song/Kai faces use Times New Roman. The screen and the PDF share the same faces, so browsers and Acrobat show what the editor showed;
 - The fonts of the original document are not touched at all.
 
 The program leaves a marker on the first line of its own content stream, so reopening the file still recognises "this box was made here" and keeps it editable. Text that came with the PDF has no such marker and stays baked into the background, exactly as before.
@@ -438,6 +439,7 @@ When saving finishes you are told which path was written and how many images wer
 | Page N failed to erase | The redaction did not apply; the original may remain |
 | Annotations on page N could not be restored | In rare cases writing `/Annots` back fails |
 | Text boxes or highlights on page N could not be written | Drawing the overlay failed; the images were already handled, the text on that page was not saved |
+| Some characters on page N have no available glyph | An exotic character that not even a substitute font covers; the reader decides the shape, so it may differ from the screen |
 | Saved, but the editor could not reopen the file | The file on disk is fine; click Reload in the top bar to continue |
 
 ### Export pages
@@ -609,6 +611,9 @@ That image has an alpha channel (logo, watermark); thresholding would turn its t
 
 **Chinese in a text box looks different from the screen**
 That run was written with a font that has no Chinese glyphs, such as Times New Roman (the default font when the box was created, or inherited from a paste), so the save falls back to another face. Switch that run to a Chinese font to fix it; if you changed the font to Times later, Chinese keeps its previous font and this does not happen.
+
+**CO₂, x² and other sub/superscripts look different in a browser**
+Microsoft YaHei has no subscript digits (₀₁₂₃₄₅₆₇₈₉), so the program switches to a style-matched system font (Segoe UI for sans-serif faces, Times New Roman for Song/Kai) and uses the same faces on screen and in the PDF. If sub/superscripts in the saved PDF still look serifed or clearly foreign, `segoeui.ttf` / `times.ttf` is missing from this machine (trimmed system images); reinstall the built-in Windows fonts.
 
 **A shortcut does nothing**
 First check whether you are in split mode (global shortcuts are suspended), then whether a save is running (the canvas and shortcuts are locked while saving), then whether an input has focus (keys go to the input). If you rebound keys, Settings marks the conflicts.

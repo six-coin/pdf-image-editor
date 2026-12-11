@@ -98,7 +98,9 @@ def _tokens(runs: list[Run]):
 
 
 def _width(text: str, key: str, size_pt: float) -> float:
-    return fonts.font(key).text_length(text, size_pt)
+    # 走 fonts.text_length：主字体缺字时（下标数字、生僻符号）按回退字体的
+    # advance 算，和落盘时真正画出来的字形是同一套，断行点才对得上。
+    return fonts.text_length(text, key, size_pt)
 
 
 def _hard_split(text: str, key: str, size_pt: float, limit: float) -> list[str]:

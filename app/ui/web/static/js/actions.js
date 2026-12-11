@@ -131,6 +131,7 @@ const WARNING_KEYS = {
   overlay_failed: 'save.warning_overlay_failed',
   overlay_kept: 'save.warning_overlay_kept',
   overlay_lost: 'save.warning_overlay_lost',
+  glyph_missing: 'save.warning_glyph_missing',
 };
 
 async function showWarnings(report) {

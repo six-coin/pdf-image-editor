@@ -41,7 +41,9 @@ function paletteHex(kind, key) {
 function cssFont(key) {
   const fonts = (state.data && state.data.fonts) || [];
   const hit = fonts.find((item) => item.key === key);
-  return hit ? hit.css : 'sans-serif';
+  // 用后端给的整条字体栈，不只写主字体名：微软雅黑没有 ₀₁₂₃₄₅₆₇₈₉，浏览器
+  // 自己去挑回退字体就会和落盘的字形分叉（PDF 里是衬线下标）。
+  return hit ? hit.stack || hit.css : 'sans-serif';
 }
 
 function defaults() {

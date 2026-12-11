@@ -223,12 +223,18 @@ def _text_ops(writer: pymupdf.TextWriter, obj: TextObject, lines) -> None:
     size_pt = obj.size_px * _PX_TO_PT
     for line in lines:
         for run in line.runs:
-            writer.append(
-                (obj.rect.x + run.x, obj.rect.y + line.baseline),
-                run.text,
-                font=fonts.font(run.font),
-                fontsize=size_pt,
-            )
+            # 一个字段可能混着两种字体：主字体缺字形的那几个字（下标 ₀₁₂、
+            # 生僻符号）必须显式换成回退字体再写。留给 MuPDF 自己挑的话，它会
+            # 静默换成自带的 Noto Serif——屏幕上还是雅黑，落盘后就成了衬线。
+            x = obj.rect.x + run.x
+            for chunk, face in fonts.resolve(run.text, run.font):
+                writer.append(
+                    (x, obj.rect.y + line.baseline),
+                    chunk,
+                    font=face,
+                    fontsize=size_pt,
+                )
+                x += face.text_length(chunk, size_pt)
 
 
 def draw(

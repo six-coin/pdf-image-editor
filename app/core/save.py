@@ -23,7 +23,7 @@ from typing import Any
 
 import pymupdf
 
-from app.core import overlay
+from app.core import fonts, overlay
 from app.core.imagestore import ImageStore
 from app.errors import SaveError
 from app.models import DocumentState, HighlightObject, ImageObject, Rect, TextObject
@@ -150,6 +150,23 @@ def _restore_annotations(
         report.warnings.append({"page": index, "code": "annots_lost", "detail": str(exc)})
 
 
+def _missing_glyphs(items: list[TextObject | HighlightObject]) -> list[str]:
+    """这一页的文本框里，连回退字体都画不出来的字。
+
+    有这种字时 MuPDF 会自己换一份字体，落盘的字形和屏幕上必然不一样；用户
+    只能在别的阅读器里发现，所以保存时明确报一句，不装作没发生。
+    """
+    found: list[str] = []
+    for obj in items:
+        if not isinstance(obj, TextObject):
+            continue
+        for run in obj.runs:
+            for char in fonts.missing_chars(run.text, run.font):
+                if char not in found:
+                    found.append(char)
+    return found
+
+
 def _apply_preserve(
     doc: pymupdf.Document,
     state: DocumentState,
@@ -198,6 +215,11 @@ def _apply_preserve(
                 _restore_annotations(doc, page, saved_annots, report, index)
         _insert_objects(page, images.get(index, []), store, report, index)
         items = sorted(overlays.get(index, []), key=lambda o: o.z)
+        missing = _missing_glyphs(items)
+        if missing:
+            report.warnings.append(
+                {"page": index, "code": "glyph_missing", "detail": "".join(missing[:8])}
+            )
         try:
             drawn = overlay.draw(doc, page, items)
         except Exception as exc:

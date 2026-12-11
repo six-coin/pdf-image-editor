@@ -11,7 +11,7 @@ import io
 import pymupdf
 import pytest
 
-from app.core import overlay
+from app.core import fonts, overlay
 
 MARK = overlay.MARK_PREFIX
 
@@ -78,6 +78,35 @@ def test_text_survives_reopen_and_keeps_its_style(editor, opened, wait, tmp_path
     assert loaded["color"] == "red"
     assert loaded["line_height"] == pytest.approx(1.4)
     assert loaded["runs"] == [["再来一次", "simkai"]]
+
+
+def test_missing_glyphs_are_drawn_with_a_fallback_face(editor, opened, tmp_path):
+    """微软雅黑没有下标数字：必须显式换成同风格的字体。
+
+    留给 MuPDF 自己挑的话，它会换成自带的 Noto Serif——屏幕上还是雅黑，落盘
+    之后变成一个衬线的下标 2，只有到别的阅读器里才看得出来。
+    """
+    if not any(face.has_glyph(0x2082) for face in fonts.fallback_fonts("msyh")):
+        pytest.skip("这台机器没有能画下标数字的回退字体")
+
+    instance, _server = editor
+    opened()
+    snapshot = instance.create_text(0, 90, 120, {"size": 18})
+    obj = _text_object(snapshot)
+    instance.update_text(obj["id"], [["CO\u2082 H\u2082O", "msyh"]])
+
+    target = tmp_path / "subscript.pdf"
+    _save(instance, target)
+
+    doc = pymupdf.open(target)
+    try:
+        assert "CO\u2082" in doc[0].get_text()
+        names = [entry[3] for entry in doc.get_page_fonts(0, full=True)]
+        assert any("YaHei" in name for name in names)
+        # 衬线兜底字体就是这次要修的那个 bug。
+        assert not any("Noto" in name for name in names)
+    finally:
+        doc.close()
 
 
 def test_saving_twice_does_not_duplicate_text(editor, opened, tmp_path):

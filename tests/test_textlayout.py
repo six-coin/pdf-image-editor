@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.core import textlayout
+from app.core import fonts, textlayout
 from app.core.textlayout import Run, layout
 
 PX = textlayout.PX_TO_PT
@@ -118,3 +118,14 @@ def test_baseline_sits_inside_the_first_line():
 def test_width_is_respected_for_cjk():
     lines, _height = layout([Run("一二三四五")], 21.0, 14, 1.2)
     assert len(lines) == 3  # 每行两个字
+
+
+def test_run_width_follows_the_fallback_face():
+    """主字体缺字（下标数字）时按回退字体的 advance 排。
+
+    宽度必须和落盘时真正画出来的字形一致：用主字体的 .notdef 宽度算，屏幕上
+    的换行点就和 PDF 里的对不上了。
+    """
+    text = "CO\u2082"
+    lines, _height = layout([Run(text, "msyh")], 400.0, 14, 1.15)
+    assert lines[0].runs[0].width == pytest.approx(fonts.text_length(text, "msyh", 14 * PX))

@@ -12,7 +12,7 @@ from datetime import date
 import pymupdf
 import pytest
 
-from app.core import overlay
+from app.core import fonts, overlay
 from app.core.document import PdfDocument
 from app.core.save import save, sweep_backups
 from app.errors import SaveError
@@ -329,6 +329,32 @@ def test_save_rewrites_overlays_on_loaded_pages(tmp_path, store):
     # 第 3 页没装载：原样保留。
     assert "note 3" in _page_text(out[2])
     out.close()
+
+
+def test_save_reports_characters_no_font_can_draw(pdf_factory, store, tmp_path):
+    """连回退链都画不出来的字要报一句：MuPDF 会自己换字体，字形和屏幕上不一样。"""
+    char = "\uf8ff"  # 私用区末尾：正常字体都不给它字形
+    if not fonts.missing_chars(char, "msyh"):
+        pytest.skip("这台机器有能画私用区字符的字体")
+
+    src = pdf_factory("in.pdf")
+    doc = PdfDocument.open(src, store)
+    state = _state(doc)
+    state.loaded = {0}
+    state.objects.append(
+        TextObject(
+            id="t-1a2b3c4d",
+            page=0,
+            rect=Rect(60, 300, 200, 30),
+            runs=[TextRun(char, "msyh")],
+        )
+    )
+    doc.close()
+
+    dst = tmp_path / "out.pdf"
+    report = save(src, dst, state, store)
+
+    assert any(w["code"] == "glyph_missing" for w in report.warnings)
 
 
 def _annotated_pdf(tmp_path):

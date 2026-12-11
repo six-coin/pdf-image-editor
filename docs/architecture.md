@@ -216,7 +216,7 @@ app/
 | `core.render` | 页面光栅化 + 涂白 + LRU 缓存；渲染时临时摘掉本项目覆盖层 | 不决定显示在哪一页 |
 | `core.split` | 五个纯函数：切分、保留、打孔、涂白、像素裁切 | 不碰撤销栈 |
 | `core.merge` | 并集画布、最高像素密度、双三次放大、按 z 序预乘合成 | 不碰撤销栈、不知道结果放在哪一层 |
-| `core.fonts` | 六种字体的路径、懒加载与缓存；按字形覆盖拆分换字体 | 不排版、不画 |
+| `core.fonts` | 六种字体的路径、懒加载与缓存；缺字时按回退链挑字体；按字形覆盖拆分换字体 | 不排版、不画 |
 | `core.textlayout` | 换行、行高、基线；输出「第几行、每个字段从哪开始」 | 不碰 PDF、不知道字号是 px 还是 pt |
 | `core.palette` | 文字四色与荧光黄色的键表 | 不认识 PDF |
 | `core.overlay` | 草稿页绘制、`/BM /Multiply`、子集化、嫁接、标记读写 | 不决定存到哪、不认识撤销栈 |
@@ -342,6 +342,26 @@ pointerup    → 一次性 commit_transform(items, selection)
 换字体不走「整段套新字体」：`fonts.retarget_runs` 逐字符查目标字体的 `has_glyph`，有字形
 的换成目标字体，没有的保留原字体。未编辑的整框走 `api.set_text_font`；编辑中的选区先调
 `api.retarget_runs` 拿到拆好的段，再按段重建选区的 DOM，屏幕和落盘都不会出现静默回退。
+
+**缺字必须自己指定字体，不能留给 MuPDF。** 微软雅黑没有 ₀₁₂₃₄₅₆₇₈₉（U+2080–U+2089），
+宋体连 ⁰⁴⁶⁹ 都没有。这些字交给 `TextWriter` 时，MuPDF 会静默换成它自带的 Noto Serif：
+工具里看到的是雅黑（文本框由 DOM 画），落盘后却是一个衬线的下标 2，只有到别的阅读器里
+才看得出来。所以落盘前先过一遍 `fonts.resolve`：主字体有字形就用它，没有就沿回退链
+（黑体配 Segoe UI，宋体/楷体/仿宋配 Times New Roman）逐字挑一份**确实有字形**的字体，
+再按挑好的块逐段写进内容流。
+
+这条链同时喂给三处，否则屏幕和落盘还是会分叉：
+
+| 谁 | 用什么 |
+|---|---|
+| 排版宽度（`textlayout`） | `fonts.text_length`，按回退字体的 advance 算 |
+| 落盘字形（`overlay`） | `fonts.resolve`，按挑好的字体逐段写 |
+| 屏幕 DOM（`text.js`） | 快照里的 `fonts[].stack`，CSS 字体栈与回退链同序 |
+
+宽度也要跟着回退字体走：主字体缺字时 `text_length` 返回的是 .notdef 的宽度（雅黑是
+0.4 em，下标数字实际只有 0.366 em），不换的话屏幕上的换行点和 PDF 里的对不上。整条链
+都没有字形时（生僻符号、私用区）仍用主字体，由 MuPDF 兜底，保存时记一条 `glyph_missing`
+警告——那是唯一一处我们控制不了字形的地方，不能装作没发生。
 
 ```
 每页（只处理 state.loaded 里的页）：
@@ -679,7 +699,8 @@ Windows 按 AppUserModelID 分组任务栏按钮。`.venv\Scripts\pythonw.exe` �
   "open_dir": "", "open_dir_default": "<数据目录>/pdfs",
   "keybindings": {}, "reference": { "left_mm": [10], "right_mm": [10, 50], … },
   "palette": { "text": [{"key": "blue", "hex": "#0078D4"}, …], "highlight": […] },
-  "fonts": [{ "key": "msyh", "css": "Microsoft YaHei" }, …],
+  "fonts": [{ "key": "msyh", "css": "Microsoft YaHei",
+              "stack": "\"Microsoft YaHei\", \"Segoe UI\", \"Segoe UI Symbol\", \"Calibri\", sans-serif" }, …],
   "defaults": { "text_font": "msyh", "text_size_px": 14, "text_color": "blue",
                 "text_width_mm": 45, "text_line_height": 1.15, "text_default": "",
                 "highlight_height_px": 15, "highlight_color": "yellow",
@@ -1040,3 +1061,4 @@ uv run pytest
 16. **文字与荧光笔画进页面内容流，不画成批注。** 批注的外观流各家阅读器支持不一，而且会被 Edge 的批注界面当成「用户的批注」。
 17. **编辑层里换行是文本里的 `\n`。** 不用 `<div>`、不用 `<br>`，也不让浏览器自己插；末尾空行只靠渲染时补的零宽占位撑行盒，占位符不进模型，所以删不掉、不进正文、不算高度。
 18. **编辑层的撤销栈在模型上，`Ctrl+Z` 绝不放给浏览器。** DOM 是重画出来的，原生撤销栈里的记录早就对不上；栈空了就什么都不做。
+19. **缺字由 `fonts.resolve` 指定字体，不留给 MuPDF。** 它会静默换成自带的 Noto Serif，落盘的字形和屏幕上不是一套；宽度、字形、CSS 字体栈三处必须同源（`text_length` / `resolve` / `stack`）。
