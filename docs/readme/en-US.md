@@ -325,7 +325,7 @@ Settings can hold a **default text for new text boxes**: every new box is prefil
 - Empty the box and click away and it is deleted — no invisible leftovers.
 - Leave the box at the **default text** and it is deleted too: an unreplaced placeholder is not content.
 - The size is always an integer (px); use `−` / `+` on the toolbar or type it in.
-- **Line height** is a multiple of the font size: 1.15 by default, adjustable between 0.8 and 3.
+- **Line height** is a multiple of the font size: 1.15 by default, adjustable between 0.8 and 6.
 
 ### Toolbar
 
@@ -335,7 +335,7 @@ The toolbar is pinned to the top-left of the box and appears as soon as it is se
 |---|---|
 | Font | Microsoft YaHei / SimSun / FangSong / KaiTi / SimHei / Times New Roman |
 | Size | 6–200 px, 14 by default (the same size Edge uses for its annotations) |
-| Line height | 0.8–3×, 1.15 by default |
+| Line height | 0.8–6×, 1.15 by default |
 | Color | Blue (default) / red / green / black; the first three come from Edge's annotation palette |
 
 **Mixed fonts are allowed**: select part of the text and pick a font — only that run changes. One box can hold a SimSun paragraph followed by a FangSong one. The font name on the toolbar follows the run under the caret instead of sticking to the first run.
@@ -536,7 +536,7 @@ Settings are grouped into blocks — General, Image processing, Text boxes, High
 | Default size | 6–200 px | 14 by default; integers only |
 | Default color | Blue / red / green / black | Color for new text boxes, blue by default |
 | Default width | 10–300 mm | 45 (4.5 cm) by default |
-| Default line height | 0.8–3× | 1.15 by default; a multiple of the font size |
+| Default line height | 0.8–6× | 1.15 by default; a multiple of the font size |
 | Default text for new text boxes | Any text | Prefilled when creating; hold `Ctrl` while creating to start empty |
 | Highlighter height | 4–200 px | 15 by default |
 | Log level | Debug / Normal / Warnings / Errors | Takes effect at once and keeps writing to the same file |

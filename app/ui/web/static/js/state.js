@@ -32,15 +32,19 @@ export function pxPerPt() {
   return state.view.zoom * BASE_PX_PER_PT;
 }
 
-//: 页与页之间的空白，按 pt 定值：跟着缩放一起变，低倍时页挨得近、高倍时离得开。
-//: 18pt ≈ 6.35mm，正好是 A4 页高的 2%，在「适合宽度」下看着和以前的 24px 一样。
-export const PAGE_GAP_PT = 18;
-//: 屏幕像素下限。缩到 10% 时 18pt 只剩 2.4px，页会像连成一条，兜一下。
-const PAGE_GAP_MIN_PX = 8;
+//: 页与页之间的空白按纸面高度的固定比例取：跟着纸面大小和缩放一起变，
+//: 不同开本的文档（A4、A3、幻灯片）看起来间距比例一致。2% 约等于 A4 的 16.8pt。
+export const PAGE_GAP_RATIO = 0.02;
 
-/** 当前比例下页与页之间留多高（CSS px）。 */
-export function pageGap(zoom = state.view.zoom) {
-  return Math.max(PAGE_GAP_MIN_PX, PAGE_GAP_PT * zoom * BASE_PX_PER_PT);
+/** 第 index 页（0 起）上方与前一页之间的空白（CSS px）；第一页没有上间距。 */
+export function pageGapBefore(index, zoom = state.view.zoom) {
+  const pages = (state.data && state.data.pages) || [];
+  if (index <= 0 || index >= pages.length) return 0;
+  const prev = pages[index - 1];
+  const cur = pages[index];
+  // 相邻两页高度不同时取较高的一页作基准，大页旁边的间距不会被压扁。
+  const heightPt = Math.max(Number(prev.h) || 0, Number(cur.h) || 0);
+  return heightPt * PAGE_GAP_RATIO * zoom * BASE_PX_PER_PT;
 }
 
 /** 背景图该用多少 DPI：让图片像素正好等于屏幕设备像素，再多就浪费带宽。 */

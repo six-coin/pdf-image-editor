@@ -693,7 +693,7 @@ class EditorApi:
             size_px = _int_between(style.get("size"), self._settings["text_size_px"], 6, 200)
             color = palette.normalize_text(style.get("color", self._settings["text_color"]))
             line_height = _float_between(
-                style.get("line_height"), self._settings["text_line_height"], 0.8, 3.0
+                style.get("line_height"), self._settings["text_line_height"], 0.8, 6.0
             )
             width = _float_between(
                 style.get("width"),
@@ -765,7 +765,7 @@ class EditorApi:
                     obj.color = palette.normalize_text(style.get("color"))
                 if "line_height" in style:
                     obj.line_height = _float_between(
-                        style.get("line_height"), obj.line_height, 0.8, 3.0
+                        style.get("line_height"), obj.line_height, 0.8, 6.0
                     )
             obj.rect = self._reflow(obj)
             stack.push(StructureChanged(before, self._state.clone_objects(), "edit.text"))

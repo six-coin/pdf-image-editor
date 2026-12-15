@@ -790,7 +790,7 @@ export async function openSettings() {
     body.appendChild(
       field(
         'settings.text_line_height',
-        numberBox(defaults.text_line_height ?? 1.15, 0.8, 3, 0.05, (value) =>
+        numberBox(defaults.text_line_height ?? 1.15, 0.8, 6, 0.05, (value) =>
           writeSettings({ text_line_height: value })
         )
       )

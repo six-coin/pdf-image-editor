@@ -22,7 +22,7 @@ import { createEditor } from './textedit.js';
 const MIN_SIZE = 6;
 const MAX_SIZE = 200;
 const MIN_LINE_HEIGHT = 0.8;
-const MAX_LINE_HEIGHT = 3;
+const MAX_LINE_HEIGHT = 6;
 
 let editing = null; // { id, obj, node, editor, page, style }
 let bar = null; // { el, id, live, target }

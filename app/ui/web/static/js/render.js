@@ -5,7 +5,7 @@ import { T } from './bridge.js';
 import { bandNode } from './highlight.js';
 import { accelFor, setBindings } from './keymap.js';
 import { paintRange } from './range.js';
-import { objectsOf, pageGap, pxPerPt, state } from './state.js';
+import { objectsOf, pageGapBefore, pxPerPt, state } from './state.js';
 import { editingHeight, editingId, textNode, updateTextMetrics } from './text.js';
 
 const $ = (id) => document.getElementById(id);
@@ -299,13 +299,14 @@ function buildPages() {
 export function layoutPages() {
   if (!state.data) return;
   const k = pxPerPt();
-  // 页间距按 pt 定值、跟着缩放走：低倍时页挨得近，高倍时自然拉开，
-  // 不像固定屏幕像素那样在大比例下显得挤。
+  // 页间距按纸面高度的固定比例定值、跟着缩放走：每页用自己的上外边距，
+  // 相邻页高度不同时也能各自算准，不用 flex 的 rowGap（它只能是一个值）。
   const box = $('pages');
-  if (box) box.style.rowGap = `${pageGap()}px`;
+  if (box) box.style.rowGap = '0px';
   for (const info of state.data.pages) {
     const el = pageEl(info.index);
     if (!el) continue;
+    el.style.marginTop = info.index === 0 ? '0px' : `${pageGapBefore(info.index)}px`;
     el.style.width = `${info.w * k}px`;
     el.style.height = `${info.h * k}px`;
     resizeOverlay(el, info);

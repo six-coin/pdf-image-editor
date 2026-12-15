@@ -3,7 +3,7 @@
    中间的连续缩放只改 CSS 尺寸，不重传图片。 */
 
 import { call } from './bridge.js';
-import { BASE_PX_PER_PT, clampZoom, dpiForZoom, pageGap, state } from './state.js';
+import { BASE_PX_PER_PT, clampZoom, dpiForZoom, pageGapBefore, state } from './state.js';
 import { layoutPages, pageEl, renderPageIndicator, renderZoom } from './render.js';
 import { scheduleRefresh } from './sync.js';
 
@@ -174,7 +174,8 @@ function layoutMetrics() {
   return {
     padX: parseFloat(style.paddingLeft) || 0,
     padY: parseFloat(style.paddingTop) || 0,
-    // 页间距按 pt 定值、跟着缩放走，所以每个比例都要单独算（见 state.pageGap）
+    // 页间距按纸面高度的比例定值、跟着缩放走，所以每个比例都要单独算
+    // （见 state.pageGapBefore）
     width: box.clientWidth,
     height: box.clientHeight,
     widest: list.length ? Math.max(...list.map((page) => page.w)) : 0,
@@ -193,8 +194,11 @@ function overflows(metrics, zoom) {
   if (!pages.length || !metrics) return { x: false, y: false };
   const k = zoom * BASE_PX_PER_PT;
   const x = metrics.widest * k > metrics.width - metrics.padX * 2;
-  let total = metrics.padY * 2 + pageGap(zoom) * Math.max(0, pages.length - 1);
-  for (const page of pages) total += page.h * k;
+  let total = metrics.padY * 2;
+  for (let i = 0; i < pages.length; i += 1) {
+    total += pages[i].h * k;
+    if (i > 0) total += pageGapBefore(i, zoom);
+  }
   return { x, y: total > metrics.height };
 }
 
@@ -212,9 +216,11 @@ function pageFrame(index, zoom, metrics) {
   const k = zoom * BASE_PX_PER_PT;
   const info = pages[index];
   const content = Math.max(metrics.width - metrics.padX * 2, metrics.widest * k);
-  const gap = pageGap(zoom);
   let top = metrics.padY;
-  for (let i = 0; i < index; i += 1) top += pages[i].h * k + gap;
+  for (let i = 0; i < index; i += 1) {
+    top += pages[i].h * k;
+    top += pageGapBefore(i + 1, zoom);
+  }
   return { left: metrics.padX + Math.max(0, (content - info.w * k) / 2), top };
 }
 
@@ -237,7 +243,7 @@ function pageNear(clientX, clientY, metrics, shown) {
     const height = info.h * k * shown;
     const left = origin.left + (metrics.padX + Math.max(0, (content - info.w * k) / 2)) * shown;
     const screenTop = origin.top + top * shown;
-    top += info.h * k + pageGap();
+    top += info.h * k + pageGapBefore(info.index + 1);
     if (clientX >= left && clientX <= left + width && clientY >= screenTop && clientY <= screenTop + height) {
       return { index: info.index, left, top: screenTop };
     }
@@ -290,6 +296,12 @@ function previewZoom(next, ax, ay) {
   const tx = from && to ? to.left - from.left * scale : 0;
   const ty = from && to ? to.top - from.top * scale : 0;
 
+  // 改 transform 会改变可滚动范围：缩小的时候内容变矮，浏览器会当场把
+  // scrollTop/scrollLeft 往回夹（页尾尤其明显）。所以先记下旧值，改完
+  // transform 后按「旧值 + 增量」绝对赋值；用 `+=` 会把增量叠在已经被夹过
+  // 的值上，页尾缩小时就会多减一次，画面跳到更上面去。
+  const scrollX = box.scrollLeft;
+  const scrollY = box.scrollTop;
   pages.style.transformOrigin = '0 0';
   pages.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
 
@@ -307,8 +319,8 @@ function previewZoom(next, ax, ay) {
     // 这时候再滚就是把页推出居中位置（transform 让可滚动范围变大了，浏览器
     // 允许滚，但不该滚）。
     const fit = overflows(metrics, next);
-    if (fit.x) box.scrollLeft += localX * (scale - shown) + (tx - previewShift.x);
-    if (fit.y) box.scrollTop += localY * (scale - shown) + (ty - previewShift.y);
+    if (fit.x) box.scrollLeft = scrollX + localX * (scale - shown) + (tx - previewShift.x);
+    if (fit.y) box.scrollTop = scrollY + localY * (scale - shown) + (ty - previewShift.y);
     page = near.index;
   }
 

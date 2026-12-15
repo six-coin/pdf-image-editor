@@ -242,9 +242,8 @@
   /* 不能用 align-items:center：内容比容器宽时，左边那一半会滚不到。
      auto margin 在溢出时会解析成 0，左右都能滚到。 */
   align-items: flex-start;
-  /* 页间距由 layoutPages() 按 pt 定值写进 rowGap（跟着缩放走）；
-     这里的 gap 只是首帧的兜底。 */
-  gap: var(--canvas-gap);
+  /* 页间距由 layoutPages() 按纸面高度的固定比例写进每页的 margin-top（跟着缩放走）。 */
+  gap: 0;
   padding: 24px 48px;
   /* max-content 让容器宽度跟着页面走，左右内边距才会真正算进可滚动区域；
      配 min-width:100% 让小页面时仍然撑满、由 auto margin 居中。 */

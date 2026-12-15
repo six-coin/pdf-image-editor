@@ -240,7 +240,7 @@ def _normalize_app(raw: dict[str, Any]) -> dict[str, Any]:
         raw.get("text_width_mm"), DEFAULT_APP["text_width_mm"], 10.0, 300.0
     )
     merged["text_line_height"] = _number(
-        raw.get("text_line_height"), DEFAULT_APP["text_line_height"], 0.8, 3.0
+        raw.get("text_line_height"), DEFAULT_APP["text_line_height"], 0.8, 6.0
     )
     merged["text_default"] = str(raw.get("text_default", "") or "")
     merged["highlight_height_px"] = _integer(

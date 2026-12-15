@@ -277,7 +277,7 @@ def test_bad_text_defaults_are_clamped(temp_config):
     assert config["text_size_px"] == 200
     assert config["text_color"] == "blue"
     assert config["text_width_mm"] == pytest.approx(10.0)
-    assert config["text_line_height"] == pytest.approx(3.0)
+    assert config["text_line_height"] == pytest.approx(6.0)
     assert config["highlight_height_px"] == 4
     assert config["highlight_color"] == "yellow"
 
