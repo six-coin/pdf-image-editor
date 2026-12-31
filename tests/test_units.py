@@ -57,3 +57,21 @@ def test_no_pages_means_no_parsing():
 def test_duplicates_collapse():
     pages, _ = units.parse_page_range("2,2,2-3", 10)
     assert pages == [1, 2]
+
+
+def test_ordered_keeps_order_and_duplicates():
+    pages, errors = units.parse_page_range("5,3,1-2, 5", 5, ordered=True)
+    assert pages == [4, 2, 0, 1, 4]
+    assert errors == []
+
+
+def test_ordered_still_rejects_backwards_range():
+    pages, errors = units.parse_page_range("5-3,2", 5, ordered=True)
+    assert pages == [1]
+    assert errors == [("reversed", "5-3")]
+
+
+def test_ordered_skips_out_of_bounds_but_keeps_rest():
+    pages, errors = units.parse_page_range("3,9,1", 5, ordered=True)
+    assert pages == [2, 0]
+    assert errors == [("out_of_range", "9")]

@@ -39,12 +39,21 @@ def is_axis_aligned(transform: object) -> bool:
 
 
 class PdfDocument:
-    def __init__(self, path: Path, doc: pymupdf.Document, store: ImageStore) -> None:
+    def __init__(
+        self,
+        path: Path,
+        doc: pymupdf.Document,
+        store: ImageStore,
+        *,
+        readonly: bool = False,
+    ) -> None:
         self._path = path
         self._doc: pymupdf.Document | None = doc
         self._store = store
         self._page_info: dict[int, PageInfo] = {}
         self._raw_images: dict[int, bytes] = {}
+        # 只读文档（当前只有 .psign）没有可以回写的磁盘文件，所有编辑入口都必须拒绝。
+        self.readonly = bool(readonly)
 
     @classmethod
     def open(cls, path: Path, store: ImageStore) -> PdfDocument:
@@ -55,7 +64,7 @@ class PdfDocument:
         if doc.page_count <= 0:
             doc.close()
             raise PdfError(key="error.pdf_open", name=Path(path).name)
-        return cls(Path(path), doc, store)
+        return cls(Path(path), doc, store, readonly=False)
 
     @property
     def path(self) -> Path:

@@ -1,11 +1,22 @@
-/* 导出选中页。页码解析以后端为准，这里只做输入时的即时预览。 */
+/* 导出：普通导出页、仅导出原内容、仅导出标记共用一套页码输入与提示。
+   页码解析以后端为准，这里只做输入时的即时预览。 */
 
 import { call, T, toast } from './bridge.js';
 import { openModal } from './modal.js';
 import { state } from './state.js';
 
-function parsePages(text, max) {
-  const pages = new Set();
+/**
+ * 输入时的页码预览。
+ * ordered 为假时与后端一致：去重、升序；为真时保留输入顺序与重复，
+ * 倒序区间（如 5-3）仍视为无效片段。
+ */
+export function parsePages(text, max, ordered = false) {
+  const pages = [];
+  const seen = new Set();
+  const add = (page) => {
+    if (ordered) pages.push(page);
+    else seen.add(page);
+  };
   // 中文逗号与全角空格都要认，否则预览说「没有可用的页码」而导出却成功。
   const normalized = String(text || '')
     .replace(/，/g, ',')
@@ -16,17 +27,15 @@ function parsePages(text, max) {
     if (range) {
       const start = Number(range[1]);
       const end = Number(range[2]);
-      if (start <= end) {
-        for (let page = Math.max(1, start); page <= Math.min(max, end); page += 1) {
-          pages.add(page);
-        }
+      if (start <= end && start >= 1 && end <= max) {
+        for (let page = start; page <= end; page += 1) add(page);
       }
     } else if (/^\d+$/.test(raw)) {
       const page = Number(raw);
-      if (page >= 1 && page <= max) pages.add(page);
+      if (page >= 1 && page <= max) add(page);
     }
   }
-  return [...pages].sort((a, b) => a - b);
+  return ordered ? pages : [...seen].sort((a, b) => a - b);
 }
 
 const PROBLEM_KEYS = {
@@ -64,13 +73,48 @@ async function showProblems(problems, total) {
   });
 }
 
-export async function openExport() {
+const MODES = {
+  pages: {
+    title: 'export.title',
+    hint: 'export.hint',
+    action: 'toolbar.export',
+    kind: 'pdf',
+    call: 'export_pages',
+    done: 'export.done',
+    filename: (stem) => `${stem}-pages.pdf`,
+  },
+  original: {
+    title: 'export.original_title',
+    hint: 'export.original_hint',
+    action: 'export.action',
+    kind: 'pdf',
+    call: 'export_original',
+    done: 'export.original_done',
+    filename: (stem) => `${stem} - ${T('export.original_suffix')}.pdf`,
+  },
+  marks: {
+    title: 'export.marks_title',
+    hint: 'export.marks_hint',
+    action: 'export.action',
+    kind: 'psign',
+    call: 'export_marks',
+    done: 'export.marks_done',
+    filename: (stem) => `${stem} - ${T('export.marks_suffix')}.psign`,
+  },
+};
+
+async function openExportDialog(mode) {
   const data = state.data;
   if (!data || !data.doc.page_count) return;
+  if (data.doc.readonly) {
+    toast(T('error.readonly_document'), false);
+    return;
+  }
   if (data.doc.dirty) {
     toast(T('error.save_first'), false);
     return;
   }
+  const cfg = MODES[mode] || MODES.pages;
 
   const body = document.createElement('div');
   body.className = 'export-form';
@@ -83,12 +127,11 @@ export async function openExport() {
   preview.className = 'hint';
 
   const refresh = () => {
-    const pages = parsePages(input.value, data.doc.page_count);
+    const pages = parsePages(input.value, data.doc.page_count, ordered.checked);
     preview.textContent = pages.length
       ? T('export.preview', { count: pages.length, pages: pages.join(', ') })
       : T('export.empty');
   };
-  input.addEventListener('input', refresh);
 
   const field = document.createElement('div');
   field.className = 'field';
@@ -96,36 +139,71 @@ export async function openExport() {
   label.textContent = T('export.range');
   field.append(label, input, preview);
   body.appendChild(field);
+
+  const orderedField = document.createElement('div');
+  orderedField.className = 'field';
+  const switchLabel = document.createElement('label');
+  switchLabel.className = 'switch';
+  const ordered = document.createElement('input');
+  ordered.type = 'checkbox';
+  const track = document.createElement('span');
+  track.className = 'switch-track';
+  const switchText = document.createElement('span');
+  switchText.className = 'switch-label';
+  switchText.textContent = T('export.ordered');
+  switchLabel.append(ordered, track, switchText);
+  const orderedHint = document.createElement('p');
+  orderedHint.className = 'hint';
+  orderedHint.textContent = T('export.ordered_hint');
+  orderedField.append(switchLabel, orderedHint);
+  body.appendChild(orderedField);
+
+  input.addEventListener('input', refresh);
+  ordered.addEventListener('change', refresh);
   refresh();
 
   const choice = await openModal({
-    title: T('export.title'),
-    text: T('export.hint'),
+    title: T(cfg.title),
+    titleKey: cfg.title,
+    text: T(cfg.hint),
     body,
     narrow: true,
     actions: [
-      { label: T('dialog.cancel'), value: 'cancel', kind: 'ghost' },
-      { label: T('toolbar.export'), value: 'ok', kind: 'primary' },
+      { label: T('dialog.cancel'), value: 'cancel', kind: 'ghost', i18n: 'dialog.cancel' },
+      { label: T(cfg.action), value: 'ok', kind: 'primary', i18n: cfg.action },
     ],
   });
   if (choice !== 'ok') return;
 
   const text = input.value.trim();
-  if (!parsePages(text, data.doc.page_count).length) {
+  const inOrder = ordered.checked;
+  if (!parsePages(text, data.doc.page_count, inOrder).length) {
     toast(T('export.empty'), false);
     return;
   }
 
-  const stem = (data.doc.name || 'output.pdf').replace(/\.pdf$/i, '');
-  const path = await call('browse_save', `${stem}-pages.pdf`);
+  const stem = (data.doc.name || 'output.pdf').replace(/\.(pdf|psign)$/i, '');
+  const path = await call('browse_save', cfg.filename(stem), cfg.kind);
   if (!path) return;
 
-  const result = await call('export_pages', text, path);
+  const result = await call(cfg.call, text, path, inOrder);
   if (!result) return;
   if (!result.ok) {
     toast(result.message || T('error.unexpected'), false);
     return;
   }
-  toast(T('export.done', { count: result.pages, path: result.path }));
+  toast(T(cfg.done, { count: result.pages, path: result.path }));
   await showProblems(result.errors || [], data.doc.page_count);
+}
+
+export function openExport() {
+  return openExportDialog('pages');
+}
+
+export function openExportOriginal() {
+  return openExportDialog('original');
+}
+
+export function openExportMarks() {
+  return openExportDialog('marks');
 }

@@ -140,3 +140,72 @@ def test_shell_menu_commands_point_at_the_entry():
     assert str(paths.MAIN_ENTRY) in plain
     assert '"%1"' in plain and "--preprocess" not in plain
     assert "--preprocess" in preprocess
+
+
+def _png(width: int, height: int, samples: bytes, alpha: bool = False) -> bytes:
+    pix = pymupdf.Pixmap(pymupdf.csRGB, width, height, samples, alpha)
+    return pix.tobytes("png")
+
+
+def test_encode_dib_is_uncompressed_exact_pixels():
+    """复制图片必须给未压缩的原始像素：24 位 BGR、自下而上、每行 4 字节对齐。"""
+    from app.system.clipboard import _encode_dib_formats
+
+    top = bytes((255, 0, 0, 0, 255, 0))  # 红、绿
+    bottom = bytes((0, 0, 255, 10, 20, 30))  # 蓝、深色
+    data = _png(2, 2, top + bottom)
+    cf_dib, cf_dibv5 = _encode_dib_formats(data)
+
+    assert cf_dibv5 is None
+    assert cf_dib[0:4] == (40).to_bytes(4, "little")
+    assert int.from_bytes(cf_dib[4:8], "little", signed=True) == 2
+    assert int.from_bytes(cf_dib[8:12], "little", signed=True) == 2
+    assert int.from_bytes(cf_dib[14:16], "little") == 24
+    assert int.from_bytes(cf_dib[16:20], "little") == 0
+    assert int.from_bytes(cf_dib[20:24], "little") == 16
+    body = cf_dib[40:]
+    # 第一行是视觉上的最下面一行：蓝(BGR 255,0,0)、深色(BGR 30,20,10)，再补 2 字节对齐
+    assert body[0:6] == bytes((255, 0, 0, 30, 20, 10))
+    assert body[6:8] == b"\x00\x00"
+    assert body[8:14] == bytes((0, 0, 255, 0, 255, 0))
+
+
+def test_encode_dib_keeps_alpha_and_emits_v5():
+    from app.system.clipboard import _encode_dib_formats
+
+    data = _png(1, 1, bytes((10, 20, 30, 40)), alpha=True)
+    cf_dib, cf_dibv5 = _encode_dib_formats(data)
+
+    assert int.from_bytes(cf_dib[14:16], "little") == 32
+    assert cf_dib[40:] == bytes((30, 20, 10, 40))
+    assert cf_dibv5 is not None
+    assert int.from_bytes(cf_dibv5[0:4], "little") == 124
+    assert int.from_bytes(cf_dibv5[14:16], "little") == 32
+    assert int.from_bytes(cf_dibv5[16:20], "little") == 3  # BI_BITFIELDS
+    assert int.from_bytes(cf_dibv5[52:56], "little") == 0xFF000000
+    assert cf_dibv5[124:] == bytes((30, 20, 10, 40))
+
+
+def test_encode_dib_expands_grayscale_without_alpha():
+    from app.system.clipboard import _encode_dib_formats
+
+    pix = pymupdf.Pixmap(pymupdf.csGRAY, 1, 1, b"\x80", False)
+    cf_dib, cf_dibv5 = _encode_dib_formats(pix.tobytes("png"))
+    assert cf_dibv5 is None
+    assert int.from_bytes(cf_dib[14:16], "little") == 24
+    assert cf_dib[40:44] == bytes((128, 128, 128, 0))
+
+
+def test_dibv5_pixels_start_right_after_the_header():
+    """32 位带 alpha 的 CF_DIBV5 掩码在 124 字节头部里，不能再往后跳 12 字节。"""
+    from app.system.clipboard import _dib_to_png, _encode_dib_formats
+
+    data = _png(2, 1, bytes((255, 0, 0, 255, 0, 0, 255, 255)), alpha=True)
+    _cf_dib, cf_dibv5 = _encode_dib_formats(data)
+    assert cf_dibv5 is not None
+    png = _dib_to_png(cf_dibv5)
+    assert png is not None
+    pix = pymupdf.Pixmap(png)
+    assert (pix.width, pix.height) == (2, 1)
+    assert pix.pixel(0, 0)[:3] == (255, 0, 0)
+    assert pix.pixel(1, 0)[:3] == (0, 0, 255)

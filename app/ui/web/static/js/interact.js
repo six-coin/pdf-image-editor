@@ -15,7 +15,7 @@ import {
   selectionBounds,
   setGroupBoxVisible,
 } from './render.js';
-import { pxPerPt, state } from './state.js';
+import { isReadonly, pxPerPt, state } from './state.js';
 import { scheduleRefresh } from './sync.js';
 import { isSplitActive } from './split.js';
 import { createBand } from './highlight.js';
@@ -297,7 +297,7 @@ export function bindInteract() {
 }
 
 function onDoubleClick(event) {
-  if (!state.data || state.view.busy || isSplitActive()) return;
+  if (!state.data || state.view.busy || isSplitActive() || isReadonly()) return;
   // 缩放预览还没落地时，元素的位置与尺寸还是旧比例的：先落地再算坐标。
   settleZoom();
   const node = event.target.closest('.obj');
@@ -327,6 +327,28 @@ function onDown(event) {
     return;
   }
   if (event.button !== 0) return;
+
+  // 只读文档（.psign）：只允许点选、Shift 多选和框选，不能拖动、缩放或新建。
+  if (isReadonly()) {
+    const node = event.target.closest('.obj');
+    if (node) {
+      event.preventDefault();
+      const id = node.dataset.id;
+      const current = state.data.selection || [];
+      const ids = event.shiftKey
+        ? current.includes(id)
+          ? current.filter((item) => item !== id)
+          : [...current, id]
+        : [id];
+      applySelection(ids);
+      commitSelection(ids);
+      return;
+    }
+    if (startMarquee(event)) return;
+    applySelection([]);
+    commitSelection([]);
+    return;
+  }
 
   const mode = currentMode();
   if (mode === MODE_SELECT) {
@@ -1049,7 +1071,7 @@ function commitResize(item) {
 /* ---------- 键盘微调 ---------- */
 
 export function nudge(dx, dy) {
-  if (state.view.busy) return;
+  if (state.view.busy || isReadonly()) return;
   const ids = (state.data && state.data.selection) || [];
   if (!ids.length) return;
   const payload = [];

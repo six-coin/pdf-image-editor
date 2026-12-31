@@ -54,12 +54,13 @@ app/
 │  ├─ textlayout.py           换行、行高、基线（纯函数）
 │  ├─ palette.py              文字四色与荧光黄色的调色板
 │  ├─ overlay.py              文本框与荧光笔的落盘、读回、回收
+│  ├─ psign.py                .psign 标记文件格式（只含荧光笔与文字）
 │  ├─ tablelines.py           表格框线检测、拉直、重绘（numpy）
 │  ├─ undo.py                 命令栈
 │  └─ save.py                 保存 + 保存报告
 ├─ system/                    唯一直接接触 Windows 的地方
 │  ├─ appid.py                任务栏身份（AppUserModelID），进程级唯一
-│  ├─ clipboard.py            剪贴板取图（文件 / PNG / JFIF / DIB）
+│  ├─ clipboard.py            剪贴板取图与按原始像素写入未压缩 DIB
 │  ├─ asset_server.py         本地资源服务（页面位图 / 图片 / 静态文件）
 │  ├─ opener.py               用系统默认程序打开
 │  ├─ shell_menu.py           资源管理器右键菜单的注册与注销（HKCU）
@@ -85,7 +86,7 @@ app/
 - 目标落在源目录里面（旧版本把「没补项目代号的指针」规范化后正是这种标记）按「没有变化」收敛：保留当前目录并丢掉标记。留着标记就是每次启动卡在同一条警告上，永远好不了。
 - **指针是权威**：只有「用户选新目录」时才做规范化，不会去改写历史指针——把指针改写成它自己的子目录，永远搬不成。
 - 改完目录由设置页的「立即重启」拉起新进程（`pythonw app\entries\main.pyw`）。搬迁只发生在启动早期，重开窗口是搬不动的。
-- `bootstrap.prepare()` 建齐数据目录、`pdfs/`、本地目录与日志目录；`browse_pdf` 的起始目录按设置里的 `open_dir` 走，留空或失效时回退到 `pdfs/`，不会停在一个空目录上。
+- `bootstrap.prepare()` 建齐数据目录、`pdfs/`、本地目录与日志目录；`browse_pdf` / `browse_psign` 的起始目录优先用本次实例最后一次选中文件所在目录（只存在内存里），第一次才按设置里的 `open_dir` 走，留空或失效时回退到 `pdfs/`，不会停在一个空目录上。
 - 版本号只有 `pyproject.toml` 一处，`app/version.py` 读它。
 - `bootstrap.is_first_run()` 的判据是数据目录里没有 `app.json`；首次运行时网页依次弹语言选择与使用说明。这两步用 `openModal({dismissible: false})` 打开：Esc 与点空白都不关，必须按按钮走完。
 - `main` 是唯一入口；不限制多开，每次启动都是独立进程和窗口。

@@ -16,6 +16,7 @@ const GLOBAL_DEFS = [
   ['select_all', 'Ctrl+A', 'cmd.select_all'],
   ['clear_selection', 'Esc', 'cmd.clear_selection'],
   ['paste', 'Ctrl+V', 'edit.paste'],
+  ['copy', 'Ctrl+C', 'inspector.copy_image'],
   ['zoom_in', 'Ctrl+=', 'toolbar.zoom_in'],
   ['zoom_out', 'Ctrl+-', 'toolbar.zoom_out'],
   ['zoom_fit', 'Ctrl+0', 'toolbar.fit_width'],

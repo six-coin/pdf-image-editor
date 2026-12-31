@@ -4,12 +4,19 @@ import { call, T, toast } from './bridge.js';
 import { scrollToPage } from './canvas.js';
 import { askUnsaved, openModal } from './modal.js';
 import { currentMode } from './modes.js';
-import { apply, selectedIds } from './render.js';
+import { apply, selectedIds, selectedObjects } from './render.js';
 import { refresh } from './sync.js';
-import { state } from './state.js';
+import { isReadonly, state } from './state.js';
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 只读文档上任何编辑动作都统一弹同一句提示并拒绝。 */
+function blockedByReadonly() {
+  if (!isReadonly()) return false;
+  toast(T('error.readonly_document'), false);
+  return true;
+}
 
 /** 保存期间那条常驻状态；保存结束时由 setSaving(false) 收掉。 */
 let savingToast = null;
@@ -110,6 +117,7 @@ export async function openPdf() {
 
 /** 在末尾加一页空白页，尺寸跟最后一页一致；加完滚过去看它。 */
 export async function addPage() {
+  if (blockedByReadonly()) return;
   const snapshot = await call('add_page');
   if (!snapshot) return;
   apply(snapshot);
@@ -204,12 +212,14 @@ async function commitSave(path) {
 
 export async function saveDoc() {
   if (!state.data || !state.data.doc.page_count || state.view.busy) return;
+  if (blockedByReadonly()) return;
   await commitSave(null);
 }
 
 export async function saveAs() {
   const data = state.data;
   if (!data || !data.doc.page_count || state.view.busy) return;
+  if (blockedByReadonly()) return;
 
   const stem = (data.doc.name || 'output.pdf').replace(/\.pdf$/i, '');
   const path = await call('browse_save', `${stem}-edited.pdf`);
@@ -221,6 +231,7 @@ export async function saveAs() {
 export async function reloadDoc() {
   const data = state.data;
   if (!data || !data.doc.page_count) return;
+  if (blockedByReadonly()) return;
 
   let result = await call('reload_document');
   if (!result) return;
@@ -295,6 +306,7 @@ export async function selectIds(ids) {
 }
 
 export async function deleteSelection() {
+  if (blockedByReadonly()) return;
   const ids = selectedIds();
   if (!ids.length) return;
   const snapshot = await call('delete_objects', ids);
@@ -302,6 +314,7 @@ export async function deleteSelection() {
 }
 
 export async function reorder(mode) {
+  if (blockedByReadonly()) return;
   const ids = selectedIds();
   if (!ids.length) return;
   const snapshot = await call('reorder_objects', ids, mode);
@@ -312,6 +325,7 @@ let merging = false;
 
 /** 把多选中的图片压成一张：分辨率取最高那张，按上下层关系合成。 */
 export async function mergeImages() {
+  if (blockedByReadonly()) return;
   const ids = selectedIds();
   if (ids.length < 2 || !state.data || state.view.busy || merging) return;
   merging = true;
@@ -345,6 +359,7 @@ let trimming = false;
 
 /** 把选中图片四周的纯白边裁掉，内容在页面上的位置不变。 */
 export async function trimImages() {
+  if (blockedByReadonly()) return;
   const ids = selectedIds();
   if (!ids.length || !state.data || state.view.busy || trimming) return;
   trimming = true;
@@ -363,11 +378,13 @@ export async function trimImages() {
 }
 
 export async function undo() {
+  if (blockedByReadonly()) return;
   const snapshot = await call('undo');
   if (snapshot) apply(snapshot);
 }
 
 export async function redo() {
+  if (blockedByReadonly()) return;
   const snapshot = await call('redo');
   if (snapshot) apply(snapshot);
 }
@@ -388,6 +405,7 @@ export async function clearSelection() {
 
 export async function pasteImage() {
   if (!state.data || !state.data.doc.page_count) return;
+  if (blockedByReadonly()) return;
   const { currentPage } = await import('./canvas.js');
   const result = await call('paste_image', currentPage());
   if (!result) return;
@@ -398,7 +416,28 @@ export async function pasteImage() {
   apply(result);
 }
 
+/** 选中一张图片时才能复制像素；文本选中或正在编辑时把 Ctrl+C 留给浏览器。 */
+export function canCopyImage() {
+  if (!state.data || state.view.busy) return false;
+  const chosen = selectedObjects();
+  return chosen.length === 1 && chosen[0].kind === 'image';
+}
+
+export async function copyImage() {
+  if (!canCopyImage()) return false;
+  const obj = selectedObjects()[0];
+  const result = await call('copy_image', obj.id);
+  if (!result) return false;
+  if (!result.ok) {
+    toast(result.message || T('error.unexpected'), false);
+    return false;
+  }
+  toast(T('status.copy_image_done'));
+  return true;
+}
+
 export async function externalEdit() {
+  if (blockedByReadonly()) return;
   const ids = selectedIds();
   if (ids.length !== 1) return;
 
@@ -425,6 +464,7 @@ export async function externalEdit() {
 
 /** 表格框线处理：识别图片里的框线并拉成水平/竖直。 */
 export async function straightenTable() {
+  if (blockedByReadonly()) return;
   const ids = selectedIds();
   if (ids.length !== 1 || !state.data || state.view.busy) return;
   const snapshot = await call('straighten_table', ids[0]);
@@ -455,7 +495,7 @@ export async function straightenTable() {
  * 没有打开文档时只剩「处理其他文档」。
  */
 export async function preprocessPdf() {
-  const hasDoc = Boolean(state.data && state.data.doc.page_count);
+  const hasDoc = Boolean(state.data && state.data.doc.page_count) && !isReadonly();
   const actions = [{ label: T('dialog.cancel'), value: 'cancel', kind: 'ghost' }];
   if (hasDoc) {
     actions.push({ label: T('preprocess.other'), value: 'other', kind: 'ghost' });

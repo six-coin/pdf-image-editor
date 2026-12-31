@@ -10,7 +10,7 @@ import { accelOf, lookup } from './keymap.js';
 import { isOpen as modalOpen } from './modal.js';
 import { MODE_HIGHLIGHT, MODE_SELECT, MODE_TEXT, currentMode, setMode } from './modes.js';
 import { openSettings } from './settings.js';
-import { state } from './state.js';
+import { isReadonly, state } from './state.js';
 import {
   cancelSplit,
   fillCell,
@@ -32,6 +32,7 @@ const GLOBAL_RUNNERS = {
   delete: actions.deleteSelection,
   select_all: actions.selectAll,
   paste: actions.pasteImage,
+  copy: actions.copyImage,
   zoom_in: () => zoomBy(1.2),
   zoom_out: () => zoomBy(1 / 1.2),
   zoom_fit: fitWidth,
@@ -61,6 +62,21 @@ const SPLIT_RUNNERS = {
 };
 
 const ARROWS = { Up: [0, -1], Down: [0, 1], Left: [-1, 0], Right: [1, 0] };
+
+// 只读文档（.psign）上仍然可用的全局命令：查看、缩放、选择、设置。
+const READONLY_ALLOWED = new Set([
+  'open',
+  'copy',
+  'zoom_in',
+  'zoom_out',
+  'zoom_fit',
+  'zoom_reset',
+  'select_all',
+  'clear_selection',
+  'mode_select',
+  'toggle_inspector',
+  'settings',
+]);
 
 function inEditable(target) {
   if (!target) return false;
@@ -94,6 +110,13 @@ function onKeyDown(event) {
 
   const command = lookup('global', accel);
   if (command && GLOBAL_RUNNERS[command]) {
+    if (isReadonly() && !READONLY_ALLOWED.has(command)) {
+      // 编辑类快捷键在只读文档上直接吞掉，避免 Ctrl+S 之类触发浏览器默认行为。
+      event.preventDefault();
+      return;
+    }
+    // Ctrl+C：选中图片时复制像素；其它情况不拦，让浏览器的 copy 事件处理文本。
+    if (command === 'copy' && !actions.canCopyImage()) return;
     event.preventDefault();
     GLOBAL_RUNNERS[command]();
     return;

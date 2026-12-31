@@ -32,6 +32,11 @@ export function pxPerPt() {
   return state.view.zoom * BASE_PX_PER_PT;
 }
 
+/** 当前文档是不是只读的（.psign 打开后只读）。 */
+export function isReadonly() {
+  return Boolean(state.data && state.data.doc && state.data.doc.readonly);
+}
+
 //: 页与页之间的空白按纸面高度的固定比例取：跟着纸面大小和缩放一起变，
 //: 不同开本的文档（A4、A3、幻灯片）看起来间距比例一致。2% 约等于 A4 的 16.8pt。
 export const PAGE_GAP_RATIO = 0.02;

@@ -4,8 +4,9 @@
 import { T } from './bridge.js';
 import { bandNode } from './highlight.js';
 import { accelFor, setBindings } from './keymap.js';
+import { MODE_SELECT, currentMode, setMode } from './modes.js';
 import { paintRange } from './range.js';
-import { objectsOf, pageGapBefore, pxPerPt, state } from './state.js';
+import { isReadonly, objectsOf, pageGapBefore, pxPerPt, state } from './state.js';
 import { editingHeight, editingId, textNode, updateTextMetrics } from './text.js';
 
 const $ = (id) => document.getElementById(id);
@@ -102,6 +103,7 @@ export function apply(data) {
   state.data = data;
   setBindings(data.keybindings);
   applyTheme(data.theme);
+  if (data.doc && data.doc.readonly && currentMode() !== MODE_SELECT) setMode(MODE_SELECT);
   if (data.language) document.documentElement.lang = data.language;
   applyChrome();
 
@@ -125,29 +127,38 @@ export function apply(data) {
 function applyChrome() {
   const doc = state.data.doc;
   const hasDoc = doc.page_count > 0;
+  const readonly = Boolean(doc.readonly);
 
   $('empty').hidden = hasDoc;
   $('pages').hidden = !hasDoc;
 
   document.querySelectorAll('[data-act="save"]').forEach((b) => {
-    b.disabled = !hasDoc || !doc.can_save;
+    b.disabled = !hasDoc || !doc.can_save || readonly;
   });
-  document.querySelectorAll('[data-act="save-as"], [data-act="export"], [data-act="reload"]').forEach(
-    (b) => {
-      b.disabled = !hasDoc;
-    }
-  );
+  document
+    .querySelectorAll(
+      '[data-act="save-as"], [data-act="export"], [data-act="reload"], ' +
+        '[data-act="export-original"], [data-act="export-marks"], ' +
+        '[data-act="import-marks-page"], [data-act="import-marks-doc"]'
+    )
+    .forEach((b) => {
+      b.disabled = !hasDoc || readonly;
+    });
   document.querySelectorAll('[data-act="add-page"]').forEach((b) => {
-    b.disabled = !hasDoc;
+    b.disabled = !hasDoc || readonly;
   });
   document.querySelectorAll('[data-act="close-doc"]').forEach((b) => {
     b.disabled = !hasDoc;
   });
   document.querySelectorAll('[data-act="undo"]').forEach((b) => {
-    b.disabled = !state.data.history.can_undo;
+    b.disabled = !state.data.history.can_undo || readonly;
   });
   document.querySelectorAll('[data-act="redo"]').forEach((b) => {
-    b.disabled = !state.data.history.can_redo;
+    b.disabled = !state.data.history.can_redo || readonly;
+  });
+  // 只读文档只保留选择工具；文本与荧光笔工具会新建/修改内容，直接禁用。
+  document.querySelectorAll('[data-act="mode-text"], [data-act="mode-highlight"]').forEach((b) => {
+    b.disabled = readonly;
   });
 
   const nameBox = $('docName');
@@ -155,6 +166,8 @@ function applyChrome() {
   $('docTitle').textContent = doc.name || '';
   $('docTitle').title = doc.path || '';
   $('dirtyDot').classList.toggle('hidden', !doc.dirty);
+  const badge = $('readonlyBadge');
+  if (badge) badge.classList.toggle('hidden', !readonly);
 
   const showInspector = hasDoc && Boolean(state.data.show_inspector);
   const app = $('app');
@@ -501,6 +514,7 @@ function renderInspector() {
   const body = $('inspectorBody');
   if (!body) return;
   const selection = state.data.selection || [];
+  const readonly = isReadonly();
 
   body.hidden = false;
   body.innerHTML = '';
@@ -509,7 +523,8 @@ function renderInspector() {
     const note = document.createElement('p');
     note.className = 'empty-hint';
     note.textContent = T('inspector.empty');
-    body.append(note, actionRow(['paste']));
+    body.append(note);
+    if (!readonly) body.appendChild(actionRow(['paste']));
     return;
   }
 
@@ -523,7 +538,10 @@ function renderInspector() {
     note.textContent = imagesOnly
       ? T('inspector.multi_images', { count: chosen.length })
       : T('inspector.multi');
-    body.append(note, actionRow(imagesOnly ? ['merge', 'trim', 'delete'] : ['delete']));
+    body.appendChild(note);
+    if (!readonly) {
+      body.appendChild(actionRow(imagesOnly ? ['merge', 'trim', 'delete'] : ['delete']));
+    }
     return;
   }
 
@@ -555,7 +573,7 @@ function renderInspector() {
     const sizeCell = table.querySelectorAll('dd')[2];
     if (sizeCell) sizeCell.dataset.live = 'size';
     body.appendChild(table);
-    body.appendChild(actionRow(['delete']));
+    if (!readonly) body.appendChild(actionRow(['delete']));
     return;
   }
 
@@ -580,7 +598,11 @@ function renderInspector() {
     list.append(dt, dd);
   }
   body.appendChild(list);
-  body.appendChild(actionRow(['table', 'trim', 'split', 'front', 'back', 'external', 'delete']));
+  if (!readonly) {
+    body.appendChild(
+      actionRow(['table', 'trim', 'split', 'front', 'back', 'external', 'copy', 'delete'])
+    );
+  }
 }
 
 const ACTIONS = {
@@ -591,6 +613,7 @@ const ACTIONS = {
   front: ['toolbar.front', 'btn sm', 'front'],
   back: ['toolbar.back', 'btn sm', 'back'],
   external: ['inspector.external', 'btn sm', 'external'],
+  copy: ['inspector.copy_image', 'btn sm', 'copy'],
   delete: ['toolbar.delete', 'btn sm danger-ghost', 'delete'],
   paste: ['edit.paste', 'btn sm', 'paste'],
 };

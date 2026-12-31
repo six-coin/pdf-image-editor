@@ -5,9 +5,10 @@ import { bridgeReady, call, setStrings, T, toast } from './bridge.js';
 import { bindCanvas, fitWidth, observePages, pageJump, resetZoom, zoomBy } from './canvas.js';
 import { selectBox } from './controls.js';
 import { bindDropZone } from './drop.js';
-import { openExport } from './export.js';
+import { openExport, openExportMarks, openExportOriginal } from './export.js';
 import { bindGuides } from './guides.js';
 import { bindInteract } from './interact.js';
+import { importMarksToDocument, importMarksToPage } from './marks.js';
 import { renderMarkdown } from './markdown.js';
 import { askUnsaved, isOpen, openModal } from './modal.js';
 import { bindModes, onModeChange, setMode } from './modes.js';
@@ -25,6 +26,10 @@ const ACTIONS = {
   'save-as': actions.saveAs,
   'close-doc': actions.closeDoc,
   export: openExport,
+  'export-original': openExportOriginal,
+  'export-marks': openExportMarks,
+  'import-marks-page': importMarksToPage,
+  'import-marks-doc': importMarksToDocument,
   preprocess: actions.preprocessPdf,
   reload: actions.reloadDoc,
   'page-jump': pageJump,
@@ -59,6 +64,7 @@ const ACTIONS = {
   merge: actions.mergeImages,
   trim: actions.trimImages,
   paste: actions.pasteImage,
+  copy: actions.copyImage,
   external: actions.externalEdit,
   table: actions.straightenTable,
 };
@@ -99,7 +105,7 @@ function installHost() {
     dropPath: async (path) => {
       if (!path || isOpen()) return;
       const name = String(path).split(/[\\/]/).pop() || '';
-      if (!/\.pdf$/i.test(name)) {
+      if (!/\.(pdf|psign)$/i.test(name)) {
         toast(T('drop.not_pdf', { name }), false);
         return;
       }

@@ -79,7 +79,7 @@ The window has five parts: the top bar, the tool rail on the left, the canvas, t
 
 | Area | Contents |
 |---|---|
-| Left | Open, More (Save / Save As / Close current PDF); file name and the unsaved dot |
+| Left | Open, More (Save / Save As / Export Original Content Only / Export Marks Only / Import Marks into Current Page / Import Marks into Current Document / Close current PDF); file name and the unsaved dot |
 | Middle | Undo / redo, zoom (`−` / percentage field / `+` / Fit Width / 100%) |
 | Right | Preprocess, Export Pages, Reload, theme toggle, Settings, show/hide inspector |
 
@@ -103,10 +103,11 @@ The busy bar on the right of the top bar shows progress for long tasks such as o
 
 **Inspector**
 
-- Nothing selected: a hint plus a "Paste image" button
-- One image selected: thumbnail, page, position (pt), size (pt), and "Split / Bring to front / Send to back / Edit externally / Delete"
+- Nothing selected: a hint plus a "Paste image" button (hidden on read-only documents)
+- One image selected: thumbnail, page, position (pt), size (pt), and "Split / Bring to front / Send to back / Edit externally / Copy image / Delete"
 - A text box or a highlight selected: page, position, size, and "Delete"
 - Several selected: a hint plus "Delete"; a group frame appears on the canvas for scaling them together
+- Read-only documents (.psign): you can select objects to inspect their properties, but no editing buttons are shown
 
 **Split bar**
 
@@ -116,11 +117,13 @@ Appears at the bottom of the canvas once split mode starts. It shows how many ho
 
 ### Open
 
-Click "Open" or press `Ctrl+O`. The file dialog starts in `pdfs/` under the data directory and creates that folder if it is missing — keeping frequently used PDFs there saves a few clicks. Settings has a **Default folder for opening files** option; leave it empty to fall back to `pdfs/`.
+Click "Open" or press `Ctrl+O`. The **first** Open dialog of this run starts in the **Default folder for opening files** from Settings (or `pdfs/` under the data directory when that is empty; the folder is created if missing). Every later Open or import dialog in the same run reuses **the folder where you last opened or imported a file**; restarting the program starts over from the default folder.
 
-You can also **drop a PDF onto the window**: with nothing open it simply opens; with a file already open and unsaved edits, you are asked whether to save, discard or cancel first. Dropping something that is not a PDF is rejected with a hint, and dropping several files opens the first one.
+You can also **drop a PDF or `.psign` onto the window**: with nothing open it simply opens; with a file already open and unsaved edits, you are asked whether to save, discard or cancel first. Dropping anything else is rejected with a hint, and dropping several files opens the first one.
 
 If opening fails you get a reason (corrupt file, encrypted, bad page count); the full stack trace goes to the log.
+
+A `.psign` file holds only highlights and text boxes and opens **read-only**: you can view, zoom, select a text box or highlight to inspect its properties, and copy text, but every editing action (dragging, resizing, deleting, creating, pasting, saving, exporting, importing, adding pages, etc.) is disabled and the top bar shows a "Read-only" badge.
 
 ### Zoom
 
@@ -255,6 +258,10 @@ Select and press `Delete`. The image disappears from the canvas, but the place i
 ### Pasting
 
 `Ctrl+V` pastes the clipboard image onto the current page, centred and 40% of the page width. If the clipboard holds an image **file** (copy a picture in Explorer), the file itself is read and converted to PNG — not the thumbnail; PNG / JPEG copied from a browser is passed through as-is; DIB data from a screenshot tool is parsed by hand.
+
+### Copying an image
+
+Select one image and press `Ctrl+C` or click **Copy image** in the inspector: the image is written to the clipboard as an **uncompressed bitmap (DIB) at its original pixel resolution**, with every colour channel taken byte-for-byte from the source, so pasting it elsewhere does not recompress it. Images with an alpha channel also get a `CF_DIBV5` entry that preserves alpha. When editing or selecting text, `Ctrl+C` still copies text.
 
 ### External editing
 
@@ -447,11 +454,31 @@ When saving finishes you are told which path was written and how many images wer
 `Ctrl+E`, enter page numbers (for example `1-3,5,7-9`; a full-width comma also works) and export them to a new PDF.
 
 - Export reads the **file on disk**, so unsaved edits stop it — save first, then export;
-- Out-of-range pages, backwards ranges and malformed tokens are skipped and listed afterwards, so pages never go missing silently.
+- Out-of-range pages, backwards ranges and malformed tokens are skipped and listed afterwards, so pages never go missing silently;
+- Tick **Export in order** to export pages in the order typed, duplicates allowed: `5,3,1-2,5` exports `5,3,1,2,5` as five pages; a backwards range such as `5-3` is still treated as an invalid token and skipped.
+
+### Export original content only
+
+**More → Export Original Content Only** in the top bar exports a new PDF named `<source name> - Original Content.pdf` by default (the "Original Content" part is localized). Every highlight and text box drawn by this program is removed, leaving only the document's original content (original images, text, vectors, etc.). It accepts a custom page range and the **Export in order** option as well.
+
+### Export marks only
+
+**More → Export Marks Only** in the top bar exports a `.psign` mark file named `<source name> - Marks.psign` by default (the "Marks" part is localized). It contains only the highlights and text boxes on the chosen pages, with no images or original page content; pages without marks are kept as empty pages so the page count matches the chosen page range. It accepts a custom page range and the **Export in order** option as well.
+
+Both special exports, like Export Pages, read the saved file on disk and require unsaved edits to be saved first.
+
+### Importing marks
+
+Both import items under **More** pick a `.psign` file, and their file dialog starts in the same folder remembered by Open:
+
+- **Import Marks into Current Page**: when the mark file has a single page it is imported directly into the current page; with several pages a dialog asks which page of the mark file to import (no preview).
+- **Import Marks into Current Document**: the mark file's page count must equal the current document's page count, otherwise the import is rejected with a message; when they match, pages are imported one-to-one.
+
+Imported marks keep their original coordinates and sizes (no scaling). If the target page (or document) already has highlights or text, you are asked whether to **merge** (keep existing marks and stack the imported ones on top) or **replace** (clear the target page's existing marks first). Imports can be undone. Rotated pages do not accept imported marks.
 
 ### Reload
 
-The ↻ button in the top bar re-reads the current file from disk and discards in-memory edits. Unsaved changes trigger a confirmation first.
+The ↻ button in the top bar re-reads the current file from disk and discards in-memory edits. Unsaved changes trigger a confirmation first. Read-only documents cannot be reloaded.
 
 ## 12. Black & white preprocessing
 
@@ -489,6 +516,7 @@ When it finishes you are told where the file went and how many images were proce
 | `Ctrl+A` | Select all on the current page (Select tool only) |
 | `Esc` | Clear the selection (Select tool only); while editing a text box, finish editing and select it |
 | `Ctrl+V` | Paste image (plain text only when a text box is being edited) |
+| `Ctrl+C` | Copy image pixels when an image is selected; copy text when text is selected or edited |
 | `Ctrl+0` / `Ctrl+=` / `Ctrl+-` / `Ctrl+1` | Fit width / zoom in / zoom out / 100% |
 | `Delete` | Delete selection |
 | `Ctrl+U` / `Ctrl+L` | Bring to front / send to back |
@@ -524,7 +552,7 @@ Settings are grouped into blocks — General, Image processing, Text boxes, High
 |---|---|---|
 | Language | 中文 / English | Applied immediately, window title and hints included; the list is sorted by language code |
 | Theme | Light / Dark | No follow-system option; the system preference seeds it once on the first run. The moon/sun button in the top bar does the same |
-| Default folder for opening files | Any folder | PDF dialogs start here; leave empty to use `pdfs/` under the data directory |
+| Default folder for opening files | Any folder | The first Open dialog in this run starts here; later dialogs reuse the folder where you last opened or imported a file. Leave empty to use `pdfs/` under the data directory |
 | Undo limit | 10–500 | Lowering it only affects entries pushed afterwards |
 | Guides | On / Off | The page-margin lines on the canvas |
 | Eight handles | On / Off | Off leaves only the four corner handles |

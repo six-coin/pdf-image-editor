@@ -35,6 +35,10 @@ class SaveError(AppError):
     """写盘失败。"""
 
 
+class PsignError(AppError):
+    """标记文件（.psign）读不出来、结构不合法或写不进去。"""
+
+
 class ActionError(AppError):
     """单个编辑动作无法完成，但程序可以继续。"""
 

@@ -27,7 +27,7 @@ from app import i18n, paths, settings
 from app import version as version_module
 from app.core import fonts as font_table
 from app.core import merge as merge_ops
-from app.core import palette, tablelines, textlayout
+from app.core import overlay, palette, psign, tablelines, textlayout
 from app.core import split as split_ops
 from app.core import trim as trim_ops
 from app.core.document import PdfDocument
@@ -38,7 +38,7 @@ from app.core.save import save as save_to_disk
 from app.core.save import sweep_backups
 from app.core.undo import ImageReplaced, ObjectsChanged, StructureChanged, UndoStack
 from app.core.units import parse_page_range
-from app.errors import AppError
+from app.errors import AppError, PsignError
 from app.models import (
     DocumentState,
     HighlightObject,
@@ -94,6 +94,9 @@ class EditorApi:
         _sweep_backups(paths.backup_dir(), int(self._settings.get("backup_retention_days", 30)))
         self._close_confirmed = False
         self._restart_requested = False
+        # 本次实例最后一次使用「打开」/导入对话框时停留的目录。只活在内存里：
+        # 第一次打开仍用设置里的默认目录，之后沿用上一次的位置。
+        self._last_open_dir: str | None = None
         # 右键菜单 / 命令行传进来的文件：页面就绪后自己来取一次，取完即清。
         self._startup_action: dict[str, Any] | None = (
             {"path": str(startup_path), "preprocess": bool(startup_preprocess)}
@@ -184,16 +187,51 @@ class EditorApi:
         except OSError:
             return ""
 
-    def browse_pdf(self) -> str | None:
+    def _dialog_directory(self) -> str:
+        """文件对话框的起始目录：优先本次实例上次停留的目录，否则用设置里的默认值。"""
+        if self._last_open_dir:
+            try:
+                if Path(self._last_open_dir).is_dir():
+                    return self._last_open_dir
+            except OSError:
+                pass
+        return self._open_directory()
+
+    def _remember_open_dir(self, path: str | None) -> None:
+        """记住用户这次选中的文件所在目录；取消对话框时保持原样。"""
+        if not path:
+            return
+        try:
+            parent = Path(path).parent
+            if parent.is_dir():
+                self._last_open_dir = str(parent)
+        except OSError:
+            pass
+
+    def _browse_open(self, file_types: tuple[str, ...]) -> str | None:
         if self._window is None:
             return None
-        directory = self._open_directory()
         result = self._window.create_file_dialog(
             webview.FileDialog.OPEN,
-            directory=directory,
-            file_types=(i18n.t("dialog.filter_pdf"), i18n.t("dialog.filter_all")),
+            directory=self._dialog_directory(),
+            file_types=file_types,
         )
-        return _first_path(result)
+        path = _first_path(result)
+        self._remember_open_dir(path)
+        return path
+
+    def browse_pdf(self) -> str | None:
+        return self._browse_open(
+            (
+                i18n.t("dialog.filter_pdf"),
+                i18n.t("dialog.filter_psign"),
+                i18n.t("dialog.filter_all"),
+            )
+        )
+
+    def browse_psign(self) -> str | None:
+        """选一个 .psign 标记文件；起始目录与「打开」共用本次实例的最近目录。"""
+        return self._browse_open((i18n.t("dialog.filter_psign"), i18n.t("dialog.filter_all")))
 
     def browse_folder(self, start: str = "") -> str | None:
         """选目录：改数据目录、选默认打开目录都用它。"""
@@ -245,7 +283,12 @@ class EditorApi:
             self._generation += 1
             generation = self._generation
             task_id = self._new_task("open")
-        self._executor.submit(self._open_worker, Path(path), generation, task_id)
+        worker = (
+            self._open_psign_worker
+            if Path(path).suffix.lower() == psign.SUFFIX
+            else self._open_worker
+        )
+        self._executor.submit(worker, Path(path), generation, task_id)
         return {"ok": True, "task": task_id}
 
     def _open_worker(self, path: Path, generation: int, task_id: str) -> None:
@@ -278,6 +321,58 @@ class EditorApi:
             self._finish_task(task_id, "ready")
         logger.info("已打开 %s 共 %s 页", path, len(pages))
 
+    def _open_psign_worker(self, path: Path, generation: int, task_id: str) -> None:
+        """只读打开 .psign：把每页标记画进一份内存 PDF，页面上没有原内容。"""
+        try:
+            payload = psign.read(path)
+            doc = pymupdf.open()
+            pages: list[PageInfo] = []
+            try:
+                for index, page_data in enumerate(payload["pages"]):
+                    width, height = psign.page_size(page_data)
+                    page = doc.new_page(width=width, height=height)
+                    items = psign.page_objects(page_data, index)
+                    if items and not overlay.draw(doc, page, items):
+                        raise ValueError(f"cannot draw marks on page {index + 1}")
+                    pages.append(PageInfo(index=index, width=width, height=height))
+            except Exception:
+                doc.close()
+                raise
+            document = PdfDocument(path, doc, self._store, readonly=True)
+        except PsignError as exc:
+            logger.warning("打开标记文件失败 %s: %s", path, exc)
+            self._finish_task(task_id, "error", str(exc))
+            return
+        except Exception:
+            logger.exception("打开标记文件失败 %s", path)
+            self._finish_task(task_id, "error", i18n.t("error.psign_invalid", name=path.name))
+            return
+
+        with self._lock:
+            if generation != self._generation:
+                document.close()
+                self._finish_task(task_id, "ready")
+                return
+            if self._doc is not None:
+                self._doc.close()
+            self._doc = document
+            self._cache = self._new_cache(document)
+            self._state = DocumentState(path=document.path, pages=pages, loaded=set())
+            # 只读文档没有撤销栈：所有依赖撤销栈的编辑入口自然被挡住。
+            self._stack = None
+            self._finish_task(task_id, "ready")
+        logger.info("已只读打开标记文件 %s 共 %s 页", path, len(pages))
+
+    def _readonly(self) -> bool:
+        return bool(self._doc is not None and self._doc.readonly)
+
+    def _readonly_result(self) -> dict[str, Any]:
+        return {
+            **self._snapshot(),
+            "ok": False,
+            "message": i18n.t("error.readonly_document"),
+        }
+
     def add_page(self) -> dict[str, Any]:
         """在末尾追加一页空白页，尺寸与最后一页相同。
 
@@ -285,6 +380,8 @@ class EditorApi:
         ``state.added_pages`` 把它补进重新打开的磁盘文件。
         """
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             doc = self._doc
             stack = self._stack
             if doc is None or stack is None:
@@ -393,6 +490,8 @@ class EditorApi:
         ``selection`` 一起提交，拖谁就选谁，省掉一次额外往返。
         """
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             doc = self._doc
             stack = self._stack
             if doc is None or stack is None:
@@ -518,6 +617,8 @@ class EditorApi:
 
     def delete_objects(self, ids: list[str] | None = None) -> dict[str, Any]:
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             stack = self._stack
             if stack is None:
                 return self._snapshot()
@@ -539,6 +640,8 @@ class EditorApi:
 
     def reorder_objects(self, ids: list[str] | None = None, mode: str = "front") -> dict[str, Any]:
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             stack = self._stack
             if stack is None:
                 return self._snapshot()
@@ -560,6 +663,8 @@ class EditorApi:
 
     def undo(self) -> dict[str, Any]:
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             if self._stack is not None:
                 self._stack.undo()
                 self._prune_selection()
@@ -567,6 +672,8 @@ class EditorApi:
 
     def redo(self) -> dict[str, Any]:
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             if self._stack is not None:
                 self._stack.redo()
                 self._prune_selection()
@@ -587,6 +694,8 @@ class EditorApi:
         self, object_id: str, cuts_x: list[float] | None = None, cuts_y: list[float] | None = None
     ) -> dict[str, Any]:
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             if self._stack is None:
                 return self._snapshot()
             if not isinstance(self._state.find(str(object_id)), ImageObject):
@@ -605,6 +714,8 @@ class EditorApi:
         col: int = 0,
     ) -> dict[str, Any]:
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             if self._stack is None:
                 return self._snapshot()
             if not isinstance(self._state.find(str(object_id)), ImageObject):
@@ -629,6 +740,8 @@ class EditorApi:
         col: int = 0,
     ) -> dict[str, Any]:
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             stack = self._stack
             if stack is None:
                 return self._snapshot()
@@ -672,6 +785,8 @@ class EditorApi:
         不要默认文本（新建时按住 Ctrl 走的就是这条路）。
         """
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             doc = self._doc
             stack = self._stack
             if doc is None or stack is None:
@@ -738,6 +853,8 @@ class EditorApi:
         否则给一个还带着默认文本的框换个颜色，框就没了。
         """
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             stack = self._stack
             obj = self._state.find(str(object_id))
             if stack is None or not isinstance(obj, TextObject):
@@ -774,6 +891,8 @@ class EditorApi:
     def set_text_font(self, object_id: str, font: str) -> dict[str, Any]:
         """换整个文本框的字体：只换目标字体有字形的字符，缺字形的保留原字体。"""
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             stack = self._stack
             obj = self._state.find(str(object_id))
             if stack is None or not isinstance(obj, TextObject):
@@ -813,6 +932,8 @@ class EditorApi:
     ) -> dict[str, Any]:
         """横着拉一条荧光带。高度取设置里的默认值，宽由拖拽决定。"""
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             doc = self._doc
             stack = self._stack
             if doc is None or stack is None:
@@ -856,6 +977,8 @@ class EditorApi:
     ) -> dict[str, Any]:
         """把选中的格子涂白：不产出小块，只删掉这一格的内容。"""
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             stack = self._stack
             if stack is None:
                 return self._snapshot()
@@ -885,6 +1008,8 @@ class EditorApi:
         原矩形里对应的那一块，图片内容不会因为裁边而挪位。
         """
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             stack = self._stack
             if stack is None:
                 return self._snapshot()
@@ -945,6 +1070,8 @@ class EditorApi:
         不能攥着文档锁不放；算完再验一次，期间被拖走或换了图就放弃。
         """
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             stack = self._stack
             if stack is None:
                 return self._snapshot()
@@ -1088,6 +1215,8 @@ class EditorApi:
             doc = self._doc
             if doc is None:
                 return {"ok": False, "message": i18n.t("error.no_document")}
+            if doc.readonly:
+                return {"ok": False, "message": i18n.t("error.readonly_document")}
             source = doc.path
             target = Path(path) if path else source
             state = self._state
@@ -1230,6 +1359,8 @@ class EditorApi:
             doc = self._doc
             if doc is None:
                 return {"ok": False, "message": i18n.t("error.no_document")}
+            if doc.readonly:
+                return {"ok": False, "message": i18n.t("error.readonly_document")}
             if self._stack is not None and self._stack.dirty and not force:
                 return {
                     "ok": False,
@@ -1282,7 +1413,7 @@ class EditorApi:
 
     # ---- 另存与导出 ----
 
-    def browse_save(self, suggested: str = "") -> str | None:
+    def browse_save(self, suggested: str = "", kind: str = "pdf") -> str | None:
         if self._window is None:
             return None
         directory = ""
@@ -1291,26 +1422,49 @@ class EditorApi:
                 directory = str(self._doc.path.parent)
             else:
                 directory = self._open_directory()
+        filter_key = "dialog.filter_psign" if str(kind) == "psign" else "dialog.filter_pdf"
         result = self._window.create_file_dialog(
             webview.FileDialog.SAVE,
             directory=directory,
             save_filename=str(suggested or ""),
-            file_types=(i18n.t("dialog.filter_pdf"),),
+            file_types=(i18n.t(filter_key),),
         )
         return _first_path(result)
 
-    def export_pages(self, text: str, path: str) -> dict[str, Any]:
+    def _export_pages_or_error(
+        self, text: str, ordered: bool
+    ) -> tuple[list[int] | None, list[tuple[str, str]], dict[str, Any] | None]:
+        """导出前的统一检查与页码解析：只读、未保存、空页码都在这里拦。"""
+        doc = self._doc
+        if doc is None:
+            return None, [], {"ok": False, "message": i18n.t("error.no_document")}
+        if doc.readonly:
+            return None, [], {"ok": False, "message": i18n.t("error.readonly_document")}
+        if self._stack is not None and self._stack.dirty:
+            return None, [], {"ok": False, "message": i18n.t("error.save_first")}
+        pages, problems = parse_page_range(str(text or ""), doc.page_count, ordered=bool(ordered))
+        if not pages:
+            return None, problems, {"ok": False, "message": i18n.t("error.page_range_empty")}
+        return pages, problems, None
+
+    def _export_done(
+        self, target: Path, pages: list[int], problems: list[tuple[str, str]]
+    ) -> dict[str, Any]:
+        logger.info("已导出 %s 页到 %s", len(pages), target)
+        return {
+            "ok": True,
+            "path": str(target),
+            "pages": len(pages),
+            "errors": [{"code": code, "token": token} for code, token in problems],
+        }
+
+    def export_pages(self, text: str, path: str, ordered: bool = False) -> dict[str, Any]:
         """把指定页导出成一个新 PDF。页码解析放在后端，前端只做输入时的预览。"""
         with self._lock:
             doc = self._doc
-            if doc is None:
-                return {"ok": False, "message": i18n.t("error.no_document")}
-            if self._stack is not None and self._stack.dirty:
-                return {"ok": False, "message": i18n.t("error.save_first")}
-
-            pages, problems = parse_page_range(str(text or ""), doc.page_count)
-            if not pages:
-                return {"ok": False, "message": i18n.t("error.page_range_empty")}
+            pages, problems, failure = self._export_pages_or_error(text, ordered)
+            if failure is not None or doc is None or pages is None:
+                return failure or {"ok": False, "message": i18n.t("error.no_document")}
 
             target = Path(path)
             temp_path = target.with_name(f"{target.name}.tmp-{os.getpid()}")
@@ -1332,15 +1486,271 @@ class EditorApi:
                     pass
                 return {"ok": False, "message": i18n.t("error.save_failed", reason=str(exc))}
 
-            logger.info("已导出 %s 页到 %s", len(pages), target)
-            return {
-                "ok": True,
-                "path": str(target),
-                "pages": len(pages),
-                "errors": [{"code": code, "token": token} for code, token in problems],
-            }
+            return self._export_done(target, pages, problems)
+
+    def export_original(self, text: str, path: str, ordered: bool = False) -> dict[str, Any]:
+        """仅导出原内容：去掉本程序画上的全部荧光笔与文字，只留 PDF 原本的内容。"""
+        with self._lock:
+            doc = self._doc
+            pages, problems, failure = self._export_pages_or_error(text, ordered)
+            if failure is not None or doc is None or pages is None:
+                return failure or {"ok": False, "message": i18n.t("error.no_document")}
+
+            source = doc.path
+            target = Path(path)
+            temp_path = target.with_name(f"{target.name}.tmp-{os.getpid()}")
+            src_doc = None
+            out = None
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                src_doc = pymupdf.open(source)
+                # 先撤掉每一页的覆盖层，再把选中的页插进新文件：导出页与原文件
+                # 的页码一一对应，没选中的页顺手清掉也不影响结果。
+                for index in range(src_doc.page_count):
+                    overlay.take(src_doc, src_doc[index])
+                out = pymupdf.open()
+                for index in pages:
+                    out.insert_pdf(src_doc, from_page=index, to_page=index)
+                out.save(temp_path, garbage=4, deflate=True)
+                os.replace(temp_path, target)
+            except Exception as exc:
+                logger.exception("导出原内容失败")
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
+                return {"ok": False, "message": i18n.t("error.save_failed", reason=str(exc))}
+            finally:
+                if out is not None:
+                    out.close()
+                if src_doc is not None:
+                    src_doc.close()
+
+            return self._export_done(target, pages, problems)
+
+    def export_marks(self, text: str, path: str, ordered: bool = False) -> dict[str, Any]:
+        """仅导出标记：把选中页的荧光笔与文字写成一个 .psign 文件。"""
+        with self._lock:
+            doc = self._doc
+            pages, problems, failure = self._export_pages_or_error(text, ordered)
+            if failure is not None or doc is None or pages is None:
+                return failure or {"ok": False, "message": i18n.t("error.no_document")}
+
+            payload_pages: list[dict[str, Any]] = []
+            try:
+                for index in pages:
+                    width, height = doc.page_pt_size(index)
+                    payload_pages.append(
+                        psign.page_payload(width, height, doc.overlay_objects(index))
+                    )
+                target = Path(path)
+                psign.write(target, payload_pages)
+            except Exception as exc:
+                logger.exception("导出标记失败")
+                message = (
+                    str(exc)
+                    if isinstance(exc, AppError)
+                    else i18n.t("error.save_failed", reason=str(exc))
+                )
+                return {"ok": False, "message": message}
+
+            return self._export_done(target, pages, problems)
+
+    # ---- 标记文件导入 ----
+
+    def psign_info(self, path: str) -> dict[str, Any]:
+        """只回答页数与页面尺寸；导入前让界面决定要不要让用户选页。"""
+        try:
+            payload = psign.read(Path(str(path)))
+        except PsignError as exc:
+            return {"ok": False, "message": str(exc)}
+        return {
+            "ok": True,
+            "pages": psign.page_count(payload),
+            "sizes": [list(psign.page_size(page)) for page in payload["pages"]],
+        }
+
+    def _imported_clones(
+        self, items: list[TextObject | HighlightObject], page: int
+    ) -> list[TextObject | HighlightObject]:
+        """给导入的标记换上新 id，并按原有相对次序叠到这一页最上面。"""
+        base = self._state.next_z(page)
+        result: list[TextObject | HighlightObject] = []
+        for offset, item in enumerate(sorted(items, key=lambda obj: obj.z)):
+            cloned = item.clone()
+            prefix = "t" if isinstance(cloned, TextObject) else "h"
+            cloned.id = f"{prefix}-{uuid.uuid4().hex[:8]}"
+            cloned.page = page
+            cloned.z = base + offset
+            if isinstance(cloned, HighlightObject):
+                cloned.color = palette.normalize_highlight(cloned.color)
+            result.append(cloned)
+        return result
+
+    def import_marks_page(
+        self,
+        path: str,
+        page: int = 0,
+        psign_page: int = 0,
+        mode: str = "ask",
+    ) -> dict[str, Any]:
+        """把 .psign 的某一页导入到当前文档的指定页。"""
+        with self._lock:
+            doc = self._doc
+            if doc is None:
+                return {**self._snapshot(), "ok": False, "message": i18n.t("error.no_document")}
+            if doc.readonly:
+                return self._readonly_result()
+            try:
+                payload = psign.read(Path(str(path)))
+            except PsignError as exc:
+                return {**self._snapshot(), "ok": False, "message": str(exc)}
+            try:
+                target_page = int(page)
+            except (TypeError, ValueError):
+                target_page = -1
+            if not 0 <= target_page < doc.page_count:
+                return {
+                    **self._snapshot(),
+                    "ok": False,
+                    "message": i18n.t("error.pdf_page_out_of_range", page=target_page + 1),
+                }
+            try:
+                source_page = int(psign_page)
+            except (TypeError, ValueError):
+                source_page = -1
+            if not 0 <= source_page < psign.page_count(payload):
+                return {
+                    **self._snapshot(),
+                    "ok": False,
+                    "message": i18n.t("error.psign_page_out_of_range", page=source_page + 1),
+                }
+            if doc.page(target_page).rotation % 360 != 0:
+                return {
+                    **self._snapshot(),
+                    "ok": False,
+                    "message": i18n.t("error.import_rotated"),
+                }
+            self._ensure_pages([{"page": target_page}], doc)
+            existing = [
+                obj
+                for obj in self._state.objects_on(target_page)
+                if isinstance(obj, (TextObject, HighlightObject))
+            ]
+            if existing and mode not in ("merge", "replace"):
+                return {
+                    **self._snapshot(),
+                    "ok": False,
+                    "needs_choice": True,
+                    "existing": len(existing),
+                    "message": "",
+                }
+
+            before = self._state.clone_objects()
+            removed = False
+            if mode == "replace" and existing:
+                self._state.drop([obj.id for obj in existing])
+                removed = True
+            imported = self._imported_clones(
+                psign.page_objects(payload["pages"][source_page], target_page), target_page
+            )
+            self._state.objects.extend(imported)
+            if removed or imported:
+                stack = self._stack
+                if stack is not None:
+                    stack.push(
+                        StructureChanged(before, self._state.clone_objects(), "edit.import_marks")
+                    )
+            return {**self._snapshot(), "ok": True, "count": len(imported)}
+
+    def import_marks_document(self, path: str, mode: str = "ask") -> dict[str, Any]:
+        """把 .psign 整份导入当前文档；两边页数必须一致，否则直接拒绝。"""
+        with self._lock:
+            doc = self._doc
+            if doc is None:
+                return {**self._snapshot(), "ok": False, "message": i18n.t("error.no_document")}
+            if doc.readonly:
+                return self._readonly_result()
+            try:
+                payload = psign.read(Path(str(path)))
+            except PsignError as exc:
+                return {**self._snapshot(), "ok": False, "message": str(exc)}
+            source_pages = psign.page_count(payload)
+            if source_pages != doc.page_count:
+                return {
+                    **self._snapshot(),
+                    "ok": False,
+                    "message": i18n.t(
+                        "import.page_count_mismatch", source=source_pages, target=doc.page_count
+                    ),
+                }
+            if any(doc.page(index).rotation % 360 != 0 for index in range(doc.page_count)):
+                return {
+                    **self._snapshot(),
+                    "ok": False,
+                    "message": i18n.t("error.import_rotated"),
+                }
+            self._ensure_pages(
+                [{"page": index} for index in range(doc.page_count)],
+                doc,
+            )
+            existing_pages = [
+                index
+                for index in range(doc.page_count)
+                if any(
+                    isinstance(obj, (TextObject, HighlightObject))
+                    for obj in self._state.objects_on(index)
+                )
+            ]
+            if existing_pages and mode not in ("merge", "replace"):
+                return {
+                    **self._snapshot(),
+                    "ok": False,
+                    "needs_choice": True,
+                    "pages": [index + 1 for index in existing_pages],
+                    "message": "",
+                }
+
+            before = self._state.clone_objects()
+            removed = False
+            if mode == "replace" and existing_pages:
+                doomed = [
+                    obj.id
+                    for obj in self._state.objects
+                    if isinstance(obj, (TextObject, HighlightObject))
+                ]
+                self._state.drop(doomed)
+                removed = True
+            total = 0
+            for index in range(doc.page_count):
+                imported = self._imported_clones(
+                    psign.page_objects(payload["pages"][index], index), index
+                )
+                self._state.objects.extend(imported)
+                total += len(imported)
+            if removed or total:
+                stack = self._stack
+                if stack is not None:
+                    stack.push(
+                        StructureChanged(before, self._state.clone_objects(), "edit.import_marks")
+                    )
+            return {**self._snapshot(), "ok": True, "count": total}
 
     # ---- 剪贴板与外部编辑 ----
+
+    def copy_image(self, object_id: str) -> dict[str, Any]:
+        """把选中图片的原始像素以未压缩位图写进剪贴板。"""
+        with self._lock:
+            obj = self._state.find(str(object_id))
+            if not isinstance(obj, ImageObject):
+                return {"ok": False, "message": i18n.t("error.invalid_argument", name="id")}
+            try:
+                data = self._store.get(obj.image_id)
+            except KeyError:
+                return {"ok": False, "message": i18n.t("error.image_missing")}
+        if not clipboard.write_image(data):
+            return {"ok": False, "message": i18n.t("error.clipboard_copy_failed")}
+        return {"ok": True}
 
     def paste_image(self, page: int = 0) -> dict[str, Any]:
         data = clipboard.read_image()
@@ -1352,6 +1762,8 @@ class EditorApi:
             stack = self._stack
             if doc is None or stack is None:
                 return {**self._snapshot(), "ok": False, "message": i18n.t("error.no_document")}
+            if doc.readonly:
+                return self._readonly_result()
             try:
                 index = int(page)
             except (TypeError, ValueError):
@@ -1428,6 +1840,8 @@ class EditorApi:
             return {"ok": False, "message": i18n.t("error.external_edit_failed")}
 
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             obj = self._state.find(str(object_id))
             stack = self._stack
             if not isinstance(obj, ImageObject) or stack is None:
@@ -1446,6 +1860,8 @@ class EditorApi:
         ``tablelines.straighten``，前端和撤销都不用再动。
         """
         with self._lock:
+            if self._readonly():
+                return self._readonly_result()
             obj = self._state.find(str(object_id))
             if not isinstance(obj, ImageObject):
                 return {"ok": False, "message": i18n.t("error.invalid_argument", name="id")}
@@ -1504,9 +1920,7 @@ class EditorApi:
 
     # ---- 预处理 ----
 
-    def preprocess_pdf(
-        self, source_mode: str = "other", source_path: str = ""
-    ) -> dict[str, Any]:
+    def preprocess_pdf(self, source_mode: str = "other", source_path: str = "") -> dict[str, Any]:
         """选源文件、选目标文件，然后把黑白化丢进线程池。
 
         ``source_path`` 非空时直接用它当源文件（右键菜单「预处理」走这条），
@@ -1519,6 +1933,7 @@ class EditorApi:
 
         with self._lock:
             current = self._doc.path if self._doc is not None else None
+            readonly = bool(self._doc is not None and self._doc.readonly)
             dirty = bool(self._stack and self._stack.dirty)
 
         if source_path:
@@ -1531,6 +1946,8 @@ class EditorApi:
         elif str(source_mode) == "current":
             if current is None:
                 return {"ok": False, "message": i18n.t("error.no_document")}
+            if readonly:
+                return {"ok": False, "message": i18n.t("error.readonly_document")}
             if dirty:
                 return {"ok": False, "reason": "dirty", "message": i18n.t("error.save_first")}
             source = current
@@ -1890,7 +2307,8 @@ class EditorApi:
                 "dirty": bool(self._stack and self._stack.dirty),
                 "page_count": doc.page_count if doc else 0,
                 "generation": self._generation,
-                "can_save": doc is not None,
+                "can_save": doc is not None and not doc.readonly,
+                "readonly": bool(doc is not None and doc.readonly),
             },
             "pages": pages,
             "objects": objects,

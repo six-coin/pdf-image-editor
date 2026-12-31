@@ -4,7 +4,7 @@
 
 import { call, T, toast } from './bridge.js';
 import { apply, pageEl } from './render.js';
-import { pxPerPt, state } from './state.js';
+import { isReadonly, pxPerPt, state } from './state.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -37,6 +37,7 @@ function cutsOf(axis) {
 /* ---------- 进出 ---------- */
 
 export function startSplit() {
+  if (isReadonly()) return;
   const ids = (state.data && state.data.selection) || [];
   if (!ids.length) {
     toast(T('split.need_one'), false);

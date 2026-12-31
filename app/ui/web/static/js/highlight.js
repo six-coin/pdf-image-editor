@@ -8,7 +8,7 @@
 
 import { call } from './bridge.js';
 import { apply } from './render.js';
-import { state } from './state.js';
+import { isReadonly, state } from './state.js';
 
 const YELLOW = '#FFF066';
 
@@ -27,6 +27,7 @@ export function bandNode(obj, k) {
 }
 
 export async function createBand(pageIndex, x, y, width) {
+  if (isReadonly()) return;
   const snapshot = await call('create_highlight', pageIndex, x, y, width);
   if (snapshot) apply(snapshot);
 }

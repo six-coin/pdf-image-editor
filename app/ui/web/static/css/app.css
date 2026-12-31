@@ -180,6 +180,18 @@
   animation: pop-in 0.18s var(--ease);
 }
 
+.doc-name .readonly-badge {
+  flex: none;
+  overflow: visible;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-active);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-overflow: clip;
+}
+
 @keyframes pop-in {
   from {
     opacity: 0;

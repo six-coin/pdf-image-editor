@@ -1501,3 +1501,284 @@ def test_straighten_table_reports_edge_too_close(editor, opened, monkeypatch):
     assert "边缘" in result["message"]
     after = next(item for item in result["objects"] if item["id"] == obj["id"])
     assert after["image"] == obj["image"]
+
+
+# ---- 打开目录记忆 ----
+
+
+class _RecordingWindow:
+    """按顺序返回预置的文件选择结果，并记下每次对话框的起始目录。"""
+
+    def __init__(self, picks: list[str | None]) -> None:
+        self._picks = list(picks)
+        self.directories: list[str] = []
+
+    def create_file_dialog(self, *_args, **kwargs):
+        self.directories.append(kwargs.get("directory", ""))
+        return self._picks.pop(0) if self._picks else None
+
+    def set_title(self, _title: str) -> None:
+        pass
+
+
+def test_open_dialogs_remember_last_folder_for_this_instance(editor, tmp_path):
+    instance, _server = editor
+    default_dir = tmp_path / "default"
+    first_dir = tmp_path / "first"
+    second_dir = tmp_path / "second"
+    for directory in (default_dir, first_dir, second_dir):
+        directory.mkdir()
+    first_file = first_dir / "a.pdf"
+    first_file.write_bytes(b"%PDF")
+    second_file = second_dir / "b.psign"
+    second_file.write_bytes(b"{}")
+    instance.update_settings({"open_dir": str(default_dir)})
+
+    window = _RecordingWindow([str(first_file), None, str(second_file), None])
+    instance._window = window  # noqa: SLF001
+
+    assert instance.browse_pdf() == str(first_file)
+    assert window.directories[0] == str(default_dir)
+    assert instance.browse_pdf() is None
+    assert window.directories[1] == str(first_dir)
+    assert instance.browse_psign() == str(second_file)
+    assert window.directories[2] == str(first_dir)
+    assert instance.browse_pdf() is None
+    assert window.directories[3] == str(second_dir)
+
+
+# ---- 复制图片 ----
+
+
+def test_copy_image_writes_original_pixel_bytes(editor, opened, monkeypatch):
+    instance, _server = editor
+    opened()
+    obj = next(item for item in _objects(instance) if item["kind"] == "image")
+    captured: list[bytes] = []
+    monkeypatch.setattr(
+        "app.ui.web.api.clipboard.write_image",
+        lambda data: captured.append(data) or True,
+    )
+
+    result = instance.copy_image(obj["id"])
+
+    assert result["ok"] is True
+    assert captured == [instance._store.get(obj["image"])]  # noqa: SLF001
+    assert instance.copy_image("nope")["ok"] is False
+
+
+def test_copy_image_reports_clipboard_failure(editor, opened, monkeypatch):
+    instance, _server = editor
+    opened()
+    obj = next(item for item in _objects(instance) if item["kind"] == "image")
+    monkeypatch.setattr("app.ui.web.api.clipboard.write_image", lambda _data: False)
+    result = instance.copy_image(obj["id"])
+    assert result["ok"] is False
+    assert "剪贴板" in result["message"]
+
+
+# ---- 顺序导出 ----
+
+
+def test_export_pages_ordered_keeps_duplicates_and_order(editor, opened, tmp_path):
+    instance, _server = editor
+    opened(pages=5, images=0, text="page")
+
+    target = tmp_path / "ordered.pdf"
+    result = instance.export_pages("5,3,1-2,5", str(target), ordered=True)
+
+    assert result["ok"] is True
+    assert result["pages"] == 5
+    out = pymupdf.open(target)
+    try:
+        texts = [out[index].get_text() for index in range(out.page_count)]
+    finally:
+        out.close()
+    for expected, text in zip([5, 3, 1, 2, 5], texts, strict=True):
+        assert f"page {expected}" in text
+
+    plain = tmp_path / "plain.pdf"
+    assert instance.export_pages("5,3,1-2,5", str(plain))["pages"] == 4
+
+
+def test_export_pages_ordered_still_rejects_backwards_range(editor, opened, tmp_path):
+    instance, _server = editor
+    opened(pages=5, images=0, text="page")
+    target = tmp_path / "ordered.pdf"
+    result = instance.export_pages("5-3,2", str(target), ordered=True)
+    assert result["ok"] is True
+    assert result["pages"] == 1
+    assert result["errors"] == [{"code": "reversed", "token": "5-3"}]
+
+
+# ---- 标记导出 / 导入 ----
+
+
+def _make_psign_source(editor, opened, tmp_path):
+    from app.core import psign
+
+    instance, _server = editor
+    opened(pages=2, images=0, text="base")
+    instance.create_highlight(0, 50, 50, 120)
+    instance.create_text(0, 60, 90, text="note", style={"font": "msyh"})
+    instance.create_highlight(1, 40, 40, 90)
+    assert instance.save_document()["ok"] is True
+    marks = tmp_path / "marks.psign"
+    exported = instance.export_marks("1-2", str(marks))
+    assert exported["ok"] is True
+    assert exported["pages"] == 2
+    payload = psign.read(marks)
+    assert psign.page_count(payload) == 2
+    assert len(payload["pages"][0]["items"]) == 2
+    assert len(payload["pages"][1]["items"]) == 1
+    return marks
+
+
+def test_export_original_strips_marks_but_keeps_page_content(editor, opened, tmp_path):
+    from app.core import overlay
+
+    instance, _server = editor
+    _make_psign_source(editor, opened, tmp_path)
+    original = tmp_path / "original.pdf"
+
+    result = instance.export_original("1-2", str(original))
+
+    assert result["ok"] is True
+    assert result["pages"] == 2
+    doc = pymupdf.open(original)
+    try:
+        assert doc.page_count == 2
+        for index in range(2):
+            assert overlay.read(doc, doc[index]) == []
+        assert "base 1" in doc[0].get_text()
+        assert "note" not in doc[0].get_text()
+    finally:
+        doc.close()
+
+
+def test_export_marks_preserves_empty_pages_and_order(editor, opened, tmp_path):
+    from app.core import psign
+
+    instance, _server = editor
+    opened(pages=3, images=0, text="base")
+    instance.create_highlight(1, 40, 40, 90)
+    assert instance.save_document()["ok"] is True
+
+    target = tmp_path / "marks.psign"
+    result = instance.export_marks("3,1,2,1", str(target), ordered=True)
+
+    assert result["ok"] is True
+    assert result["pages"] == 4
+    payload = psign.read(target)
+    counts = [len(page["items"]) for page in payload["pages"]]
+    assert counts == [0, 0, 1, 0]
+
+
+def test_import_marks_into_page_and_document(editor, opened, tmp_path):
+    instance, _server = editor
+    marks = _make_psign_source(editor, opened, tmp_path)
+    info = instance.psign_info(str(marks))
+    assert info == {"ok": True, "pages": 2, "sizes": [[595.0, 842.0], [595.0, 842.0]]}
+
+    opened("target.pdf", pages=2, images=0, text="target")
+    single = instance.import_marks_page(str(marks), 1, 1, "ask")
+    assert single["ok"] is True
+    assert single["count"] == 1
+    page_one = [obj for obj in single["objects"] if obj["page"] == 1]
+    assert [obj["kind"] for obj in page_one] == ["highlight"]
+
+    # 目标页已有标记：先要询问，再按合并/替换执行
+    ask = instance.import_marks_page(str(marks), 1, 0, "ask")
+    assert ask["ok"] is False and ask["needs_choice"] is True
+    merged = instance.import_marks_page(str(marks), 1, 0, "merge")
+    assert merged["ok"] is True and merged["count"] == 2
+    assert len([obj for obj in merged["objects"] if obj["page"] == 1]) == 3
+    replaced = instance.import_marks_page(str(marks), 1, 0, "replace")
+    assert replaced["ok"] is True and replaced["count"] == 2
+    assert sorted(obj["kind"] for obj in replaced["objects"] if obj["page"] == 1) == [
+        "highlight",
+        "text",
+    ]
+
+    # 整份导入：页数一致才允许；已有标记时先询问
+    opened("whole.pdf", pages=2, images=0, text="whole")
+    first = instance.import_marks_document(str(marks), "ask")
+    assert first["ok"] is True and first["count"] == 3
+    assert len(first["objects"]) == 3
+    second = instance.import_marks_document(str(marks), "ask")
+    assert second["ok"] is False and second["needs_choice"] is True
+    merged_doc = instance.import_marks_document(str(marks), "merge")
+    assert merged_doc["ok"] is True and len(merged_doc["objects"]) == 6
+    replaced_doc = instance.import_marks_document(str(marks), "replace")
+    assert replaced_doc["ok"] is True and len(replaced_doc["objects"]) == 3
+
+
+def test_import_marks_document_rejects_page_count_mismatch(editor, opened, tmp_path):
+    instance, _server = editor
+    marks = _make_psign_source(editor, opened, tmp_path)
+    opened("three.pdf", pages=3, images=0, text="three")
+
+    result = instance.import_marks_document(str(marks), "ask")
+
+    assert result["ok"] is False
+    assert "不一致" in result["message"]
+
+
+# ---- 只读打开 .psign ----
+
+
+def test_open_psign_is_readonly_and_rejects_every_edit(editor, opened, tmp_path, wait):
+    instance, _server = editor
+    marks = _make_psign_source(editor, opened, tmp_path)
+
+    started = instance.open_path(str(marks), force=True)
+    assert started["ok"] is True
+    assert wait(instance, started["task"])["state"] == "ready"
+    for index in range(2):
+        assert instance.load_page(index, 96)["ok"] is True
+
+    state = instance.get_state()
+    assert state["doc"]["readonly"] is True
+    assert state["doc"]["can_save"] is False
+    assert state["doc"]["page_count"] == 2
+    assert state["history"] == {"can_undo": False, "can_redo": False, "label": ""}
+    kinds = [obj["kind"] for obj in state["objects"]]
+    assert kinds.count("highlight") == 2 and kinds.count("text") == 1
+
+    # 允许选中查看，但不能做任何编辑
+    selected = instance.select([state["objects"][0]["id"]])
+    assert selected["selection"] == [state["objects"][0]["id"]]
+    obj = state["objects"][0]
+    assert instance.create_highlight(0, 10, 10, 50)["ok"] is False
+    assert instance.create_text(0, 10, 10, text="x")["ok"] is False
+    assert (
+        instance.commit_transform(
+            [{"id": obj["id"], "page": 0, "x": 20, "y": 20, "w": 50, "h": 20}]
+        )["ok"]
+        is False
+    )
+    assert instance.delete_objects([obj["id"]])["ok"] is False
+    assert instance.add_page()["ok"] is False
+    assert instance.save_document()["ok"] is False
+    assert instance.reload_document(force=True)["ok"] is False
+    assert instance.export_pages("1", str(tmp_path / "x.pdf"))["ok"] is False
+    assert instance.export_marks("1", str(tmp_path / "x.psign"))["ok"] is False
+    assert instance.import_marks_document(str(marks), "merge")["ok"] is False
+    assert instance.get_state()["objects"] == state["objects"]
+
+    closed = instance.close_document()
+    assert closed["ok"] is True
+    assert closed["doc"]["page_count"] == 0
+
+
+def test_open_invalid_psign_reports_error(editor, tmp_path, wait):
+    instance, _server = editor
+    broken = tmp_path / "broken.psign"
+    broken.write_text("not json", encoding="utf-8")
+
+    started = instance.open_path(str(broken), force=True)
+    assert started["ok"] is True
+    done = wait(instance, started["task"])
+    assert done["state"] == "error"
+    assert "标记文件" in done["message"]
+    assert instance.get_state()["doc"]["page_count"] == 0

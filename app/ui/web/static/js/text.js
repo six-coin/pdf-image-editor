@@ -16,7 +16,7 @@ import { selectBox } from './controls.js';
 import { mountFloat, placeFloat } from './floatbar.js';
 import { MODE_SELECT, setMode } from './modes.js';
 import { apply, applySelection, objectEl, pageEl, updateLiveTextSize } from './render.js';
-import { pxPerPt, state } from './state.js';
+import { isReadonly, pxPerPt, state } from './state.js';
 import { createEditor } from './textedit.js';
 
 const MIN_SIZE = 6;
@@ -155,6 +155,7 @@ function onEditorHeight(id, heightPt) {
 }
 
 export async function beginEdit(obj) {
+  if (isReadonly()) return;
   if (!obj || obj.kind !== 'text') return;
   if (editing && editing.id === obj.id) return;
   await commitEdit();
@@ -303,6 +304,7 @@ function selectedText() {
 
 /** 工具栏现在该跟着谁：编辑中的框优先，否则是唯一选中的文本框。 */
 function barTarget() {
+  if (isReadonly()) return null;
   if (editing) {
     return {
       id: editing.id,
@@ -591,6 +593,7 @@ export function resetTextDefaults() {
 
 /** 新建一个文本框，落点由调用方给（文本模式下单击空白）。 */
 export async function createTextAt(pageIndex, x, y, { blank = false } = {}) {
+  if (isReadonly()) return;
   await commitEdit();
   const style = currentDefault || defaults();
   const preset = (state.data && state.data.defaults && state.data.defaults.text_default) || '';
