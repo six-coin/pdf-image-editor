@@ -79,7 +79,7 @@ The window has five parts: the top bar, the tool rail on the left, the canvas, t
 
 | Area | Contents |
 |---|---|
-| Left | Open, More (Save / Save As / Export Original Content Only / Export Marks Only / Import Marks into Current Page / Import Marks into Current Document / Close current PDF); file name and the unsaved dot |
+| Left | Open, More (Save / Save As / Export Original Content Only / Export Marks Only / Import Marks into Current Page / Import Marks into Current Document / Close current file); file name and the unsaved dot |
 | Middle | Undo / redo, zoom (`−` / percentage field / `+` / Fit Width / 100%) |
 | Right | Preprocess, Export Pages, Reload, theme toggle, Settings, show/hide inspector |
 
@@ -417,9 +417,9 @@ While saving, the status bar at the bottom of the window (the same one every oth
 
 `Ctrl+Shift+S`, default name `<name>-edited.pdf`. After saving, the new file becomes the baseline and further edits apply to it.
 
-### Close current PDF
+### Close current file
 
-**Close current PDF** in the **More** menu of the top bar releases the current file and returns to the empty state (only "Open PDF" in the middle). With unsaved changes it asks "Save / Don't save / Cancel" first: saving writes the file before closing, while Don't save discards only the in-memory edits and leaves the file on disk untouched. Closing does not quit the program.
+**Close current file** in the **More** menu of the top bar releases the current file and returns to the empty state (only "Open PDF" in the middle). With unsaved changes it asks "Save / Don't save / Cancel" first: saving writes the file before closing, while Don't save discards only the in-memory edits and leaves the file on disk untouched. Closing does not quit the program.
 
 ### What saving does
 
@@ -455,15 +455,15 @@ When saving finishes you are told which path was written and how many images wer
 
 - Export reads the **file on disk**, so unsaved edits stop it — save first, then export;
 - Out-of-range pages, backwards ranges and malformed tokens are skipped and listed afterwards, so pages never go missing silently;
-- Tick **Export in order** to export pages in the order typed, duplicates allowed: `5,3,1-2,5` exports `5,3,1,2,5` as five pages; a backwards range such as `5-3` is still treated as an invalid token and skipped.
+- Leaving the page range empty exports all pages. Tick **Export in custom order** to export pages in the order typed, duplicates allowed: `5,3,1-2,5` exports `5,3,1,2,5` as five pages; a backwards range such as `5-3` is still treated as an invalid token and skipped.
 
 ### Export original content only
 
-**More → Export Original Content Only** in the top bar exports a new PDF named `<source name> - Original Content.pdf` by default (the "Original Content" part is localized). Every highlight and text box drawn by this program is removed, leaving only the document's original content (original images, text, vectors, etc.). It accepts a custom page range and the **Export in order** option as well.
+**More → Export Original Content Only** in the top bar exports a new PDF named `<source name> - Original Content.pdf` by default (the "Original Content" part is localized). Every highlight and text box drawn by this program is removed, leaving only the document's original content (original images, text, vectors, etc.). It accepts a custom page range and the **Export in custom order** option as well.
 
 ### Export marks only
 
-**More → Export Marks Only** in the top bar exports a `.psign` mark file named `<source name> - Marks.psign` by default (the "Marks" part is localized). It contains only the highlights and text boxes on the chosen pages, with no images or original page content; pages without marks are kept as empty pages so the page count matches the chosen page range. It accepts a custom page range and the **Export in order** option as well.
+**More → Export Marks Only** in the top bar exports a `.psign` mark file named `<source name> - Marks.psign` by default (the "Marks" part is localized). It contains only the highlights and text boxes on the chosen pages, with no images or original page content; pages without marks are kept as empty pages so the page count matches the chosen page range. It accepts a custom page range and the **Export in custom order** option as well.
 
 Both special exports, like Export Pages, read the saved file on disk and require unsaved edits to be saved first.
 

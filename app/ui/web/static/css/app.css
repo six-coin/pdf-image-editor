@@ -54,7 +54,7 @@
   background: var(--border);
 }
 
-/* 「更多」下拉：保存、另存为、关闭当前 PDF 收在打开右边。 */
+/* 「更多」下拉：保存、另存为、关闭当前文件收在打开右边。 */
 .menu-wrap {
   position: relative;
   flex: none;

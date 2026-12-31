@@ -429,9 +429,21 @@ def test_draw_works_when_resources_are_inherited(tmp_path):
     认不出来的后果不是「画不上」而是「画上了却没写标记」：文字被烤进页面，
     模型里读不回来，下一次保存还会当它不存在。
     """
+    import re
+
     doc = _image_pages(tmp_path, "inherit-src.pdf")
     try:
         shared = _resources_xref(doc, doc[0])
+        # 新版本给每页的图片资源起了不同的名字，共享资源字典里必须收齐所有页
+        # 用到的名字，否则页面内容引用的图片本来就不在继承来的字典里。
+        for index in range(1, doc.page_count):
+            res = _resources_xref(doc, doc[index])
+            for key in ("Font", "XObject"):
+                kind, value = doc.xref_get_key(res, key)
+                if kind != "dict":
+                    continue
+                for name, target in re.findall(r"/([^\s/<>\[\]()]+)\s+(\d+ 0 R)", value):
+                    doc.xref_set_key(shared, f"{key}/{name}", target)
         pages_xref = int(doc.xref_get_key(doc.pdf_catalog(), "Pages")[1].split()[0])
         doc.xref_set_key(pages_xref, "Resources", f"{shared} 0 R")
         for index in range(doc.page_count):

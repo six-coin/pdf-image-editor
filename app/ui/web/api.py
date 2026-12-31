@@ -1442,7 +1442,13 @@ class EditorApi:
             return None, [], {"ok": False, "message": i18n.t("error.readonly_document")}
         if self._stack is not None and self._stack.dirty:
             return None, [], {"ok": False, "message": i18n.t("error.save_first")}
-        pages, problems = parse_page_range(str(text or ""), doc.page_count, ordered=bool(ordered))
+        raw = str(text or "")
+        if not raw.strip():
+            # 页码什么都不填时默认导出全部页（保持原顺序，每页一次）。
+            pages = list(range(doc.page_count))
+            problems: list[tuple[str, str]] = []
+        else:
+            pages, problems = parse_page_range(raw, doc.page_count, ordered=bool(ordered))
         if not pages:
             return None, problems, {"ok": False, "message": i18n.t("error.page_range_empty")}
         return pages, problems, None

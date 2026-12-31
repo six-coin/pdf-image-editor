@@ -17,8 +17,14 @@ export function parsePages(text, max, ordered = false) {
     if (ordered) pages.push(page);
     else seen.add(page);
   };
+  const source = String(text || '');
+  // 什么都不填时默认导出全部页。
+  if (!source.trim()) {
+    for (let page = 1; page <= max; page += 1) add(page);
+    return ordered ? pages : [...seen].sort((a, b) => a - b);
+  }
   // 中文逗号与全角空格都要认，否则预览说「没有可用的页码」而导出却成功。
-  const normalized = String(text || '')
+  const normalized = source
     .replace(/，/g, ',')
     .replace(/[\s\u3000]/g, '');
   for (const raw of normalized.split(',')) {
@@ -152,10 +158,7 @@ async function openExportDialog(mode) {
   switchText.className = 'switch-label';
   switchText.textContent = T('export.ordered');
   switchLabel.append(ordered, track, switchText);
-  const orderedHint = document.createElement('p');
-  orderedHint.className = 'hint';
-  orderedHint.textContent = T('export.ordered_hint');
-  orderedField.append(switchLabel, orderedHint);
+  orderedField.appendChild(switchLabel);
   body.appendChild(orderedField);
 
   input.addEventListener('input', refresh);

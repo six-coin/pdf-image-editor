@@ -258,7 +258,7 @@ export async function reloadDoc() {
   apply(result);
 }
 
-/** 关闭当前 PDF，回到空状态。有未保存修改时先问一句。 */
+/** 关闭当前文件，回到空状态。有未保存修改时先问一句。 */
 export async function closeDoc() {
   const data = state.data;
   if (!data || !data.doc.page_count || state.view.busy) return;

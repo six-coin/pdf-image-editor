@@ -1782,3 +1782,32 @@ def test_open_invalid_psign_reports_error(editor, tmp_path, wait):
     assert done["state"] == "error"
     assert "标记文件" in done["message"]
     assert instance.get_state()["doc"]["page_count"] == 0
+
+
+def test_exports_default_to_all_pages_when_page_input_is_empty(editor, opened, tmp_path):
+    instance, _server = editor
+    opened(pages=3, images=0, text="page")
+    instance.create_highlight(1, 40, 40, 90)
+    assert instance.save_document()["ok"] is True
+
+    for text in ("", "   ", "\t"):
+        pdf_target = tmp_path / f"all-{len(text)}.pdf"
+        pdf_result = instance.export_pages(text, str(pdf_target))
+        assert pdf_result["ok"] is True and pdf_result["pages"] == 3
+        check = pymupdf.open(pdf_target)
+        try:
+            assert check.page_count == 3
+        finally:
+            check.close()
+
+        original_target = tmp_path / f"original-{len(text)}.pdf"
+        original_result = instance.export_original(text, str(original_target))
+        assert original_result["ok"] is True and original_result["pages"] == 3
+
+        marks_target = tmp_path / f"marks-{len(text)}.psign"
+        marks_result = instance.export_marks(text, str(marks_target))
+        assert marks_result["ok"] is True and marks_result["pages"] == 3
+
+    ordered_target = tmp_path / "all-ordered.pdf"
+    ordered_result = instance.export_pages("", str(ordered_target), ordered=True)
+    assert ordered_result["ok"] is True and ordered_result["pages"] == 3

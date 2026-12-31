@@ -1,12 +1,12 @@
 [project]
 name = "pdf-image-editor"
-version = "1.0.0"
+version = "1.0.1.dev1"
 description = "Split, move and replace images inside a PDF, keeping the original text layer."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "pywebview>=5.0",
-    "pymupdf>=2.1",
+    "pymupdf>=2.3",
     "numpy>=1.26",
 ]
 

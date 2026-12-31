@@ -116,7 +116,7 @@ app/
 
 `settings.py` 会读 `i18n.available()` 来校验语言代码，这是基础层内部的一次调用，不构成反向依赖。
 
-`pymupdf` 要求 **2.x**：1.x 有已知安全问题，且 2.x 把 `keep_proportion` 的行为统一到了所有图片格式（见 6.8）。2.1 会带入 `numpy` / `onnxruntime` 等依赖；`numpy` 现在由表格框线处理直接使用，已在 `pyproject.toml` 里显式声明。
+`pymupdf` 要求 **2.x**：1.x 有已知安全问题，且 2.x 把 `keep_proportion` 的行为统一到了所有图片格式（见 6.8）。2.3 会带入 `numpy` / `onnxruntime` 等依赖；`numpy` 现在由表格框线处理直接使用，已在 `pyproject.toml` 里显式声明。
 
 ## 4. 数据模型
 
@@ -499,7 +499,7 @@ api.save_document(path?)
 
 单页失败不拖累其他页，只记一条警告，最后汇总成一份报告（见使用手册第 11 节）。
 
-顶栏把保存、另存为、关闭当前 PDF 收进「打开」右边的「更多」菜单；保存与另存为
+顶栏把保存、另存为、关闭当前文件收进「打开」右边的「更多」菜单；保存与另存为
 仍走 `save_document`，快捷键不变。关闭走 `close_document`：有未保存修改时先返回
 `needs_confirm`，前端问「保存 / 不保存 / 取消」；确认后 `generation += 1` 让在跑的
 任务作废，放掉文档句柄，把 `DocumentState` 换成空文档，界面回到「没有打开文件」。
